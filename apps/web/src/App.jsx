@@ -7,7 +7,6 @@ import TopBar from './components/TopBar.jsx';
 import BottomNav from './components/BottomNav.jsx';
 import SmartAlertsAndHandoverBar from './components/SmartAlertsAndHandoverBar.jsx';
 import QrQuickModal from './components/QrQuickModal.jsx';
-import AttendanceView from './components/AttendanceView.jsx';
 import KioskLockView from './components/KioskLockView.jsx';
 import AuthLoginScreen from './components/AuthLoginScreen.jsx';
 import ProfileModal from './components/ProfileModal.jsx';
@@ -46,6 +45,7 @@ import { subscribeGlobalStoreSync } from './lib/supabaseRealtime.js';
 import { useTheme } from './lib/themeContext.jsx';
 import { emitWalkieSseEvent, useWalkieTalkie } from './lib/useWalkieTalkie.js';
 
+const AttendanceView = lazy(() => import('./components/AttendanceView.jsx'));
 const HrAttendanceView = lazy(() => import('./components/HrAttendanceView.jsx'));
 const AccountantPayrollView = lazy(() => import('./components/AccountantPayrollView.jsx'));
 const MyProfileView = lazy(() => import('./components/MyProfileView.jsx'));
@@ -355,6 +355,9 @@ export default function App() {
         es.addEventListener('update', (ev) => {
           try {
             const payload = ev?.data ? JSON.parse(ev.data) : {};
+            window.dispatchEvent(
+              new CustomEvent('zayed:store-changed', { detail: payload })
+            );
             if (
               payload?.reason === 'day_off_schedule' ||
               payload?.reason === 'day_off_swap' ||
@@ -399,6 +402,9 @@ export default function App() {
             window.dispatchEvent(
               new CustomEvent('zayed:attendance-requests-updated', { detail: payload })
             );
+            window.dispatchEvent(
+              new CustomEvent('zayed:store-changed', { detail: payload })
+            );
             loadData();
             if (
               meta.canApproveRequests ||
@@ -425,6 +431,9 @@ export default function App() {
             if (meta.role === 'kiosk') return;
             window.dispatchEvent(
               new CustomEvent('zayed:attendance-requests-updated', { detail: payload })
+            );
+            window.dispatchEvent(
+              new CustomEvent('zayed:store-changed', { detail: payload })
             );
             loadData();
             const reqObj = payload?.request || {};
@@ -490,6 +499,9 @@ export default function App() {
     // Global Multi-Network Cloud Realtime Sync (< 100ms across 4G/5G/Wi-Fi anywhere)
     let cloudSyncDebounce = null;
     const unsubscribeGlobalCloudSync = subscribeGlobalStoreSync((payload) => {
+      window.dispatchEvent(
+        new CustomEvent('zayed:store-changed', { detail: payload || {} })
+      );
       if (
         payload?.reason === 'attendance_request_created' ||
         payload?.reason === 'attendance_request_resolved'
@@ -827,6 +839,7 @@ export default function App() {
     'staff:manage',
     'suppliers:manage',
     'users:manage',
+    'roles:manage',
     'audit:view',
     'settings:manage',
     'backup:manage',
@@ -1478,6 +1491,7 @@ export default function App() {
         {activeTab === 'profile' && canProfile && (
           <MyProfileView
             authUser={authUser}
+            permissions={permissions}
             myProfile={data?.myProfile}
             inspectEmployeeId={inspectProfileEmpId}
             onClearInspect={() => setInspectProfileEmpId(null)}

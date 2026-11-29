@@ -243,6 +243,7 @@ export default function SettingsView({
 
               {canManageSettings && (
                 <OdooSyncSettingsCard
+                  branchId={data?.activeBranch?.id || 'main'}
                   onToast={onToast}
                   onRefresh={onRefresh}
                 />
