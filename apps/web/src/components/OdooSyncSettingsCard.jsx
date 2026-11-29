@@ -358,13 +358,13 @@ export default function OdooSyncSettingsCard({
                         ? '•••••••• (اتركه فارغاً للإبقاء على المفتاح المحفوظ)'
                         : 'أدخل مفتاح API الخاص بـ Odoo'
                     }
-                    className="g-input num-ltr pe-11 placeholder:text-right"
+                    className="g-input num-ltr pe-12 placeholder:text-right"
                   />
                   <button
                     type="button"
                     onClick={() => setShowApiKey((v) => !v)}
                     aria-label={showApiKey ? 'إخفاء المفتاح' : 'إظهار المفتاح'}
-                    className="absolute end-1.5 w-9 h-9 rounded-full hover:bg-surface-2 text-ink-muted hover:text-ink flex items-center justify-center transition-colors"
+                    className="absolute end-0.5 w-11 h-11 rounded-full hover:bg-surface-2 text-ink-muted hover:text-ink flex items-center justify-center transition-colors"
                   >
                     <Icon name={showApiKey ? 'visibility_off' : 'visibility'} size={17} />
                   </button>
