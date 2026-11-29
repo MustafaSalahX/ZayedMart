@@ -647,22 +647,28 @@ export class AttendanceController {
   ) {
     try {
       const branchId = String(body?.branch_id || 'main').trim() || 'main';
-      const result = (await (this.db as any).sweepOverdueOpenShifts?.(branchId)) ?? {
-        closedCount: 0,
-        shifts: [],
+      const result = (await (this.db as any).sweepOverdueOpenShifts?.(branchId, { force: true })) ?? {
+        sweptCount: 0,
+        closedShiftIds: [],
       };
-      if (Number(result?.closedCount || 0) > 0) {
+      const sweptCount = Number(result?.sweptCount ?? result?.closedCount ?? 0);
+      if (sweptCount > 0) {
         await this.db.recordAuditLog({
           userId: auth.user.id,
           userName: auth.user.display_name,
           role: auth.user.role,
           action: 'فحص وإغلاق الورديات المتجاوزة تلقائياً',
-          details: `تم إغلاق ${result.closedCount} وردية منتهية الصلاحية للفرع (${branchId})`,
+          details: `تم إغلاق ${sweptCount} وردية منتهية الصلاحية للفرع (${branchId})`,
           ip: getClientIp(req),
         });
         await this.realtime.broadcastStoreUpdate('attendance_auto_checkout_sweep');
       }
-      return res.status(200).json({ ok: true, ...result });
+      return res.status(200).json({
+        ok: true,
+        sweptCount,
+        closedCount: sweptCount,
+        closedShiftIds: result?.closedShiftIds || [],
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
