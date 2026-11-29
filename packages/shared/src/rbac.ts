@@ -125,6 +125,22 @@ export const ROLES_METADATA: Record<string, RoleMetadata> = {
     color: '#0B57D0',
     description: 'إدارة الموظفين والموردين، التقارير، إغلاق الملاحظات، ومراجعة التشغيل اليومي',
   },
+  hr: {
+    id: 'hr',
+    label: 'الموارد البشرية',
+    shortLabel: 'الموارد البشرية',
+    icon: 'badge',
+    color: '#0F766E',
+    description: 'إدارة شؤون الموظفين، مراجعة الحضور والتأخيرات والإغلاق التلقائي، سياسات الدوام، وجداول الإجازات والتقارير',
+  },
+  accountant: {
+    id: 'accountant',
+    label: 'المحاسب',
+    shortLabel: 'المحاسب',
+    icon: 'account_balance_wallet',
+    color: '#1D4ED8',
+    description: 'إدارة الرواتب والبدلات والخصومات والسلف، متابعة الحضور، وتصدير كشوف المرتبات والتقارير',
+  },
   cashier: {
     id: 'cashier',
     label: 'الكاشير / الكاشيرية',
@@ -185,10 +201,14 @@ export const ROLES_METADATA: Record<string, RoleMetadata> = {
 
 export const ALL_PERMISSIONS: PermissionItem[] = [
   { id: 'attendance:self', label: 'تسجيل الحضور والبريك والانصراف الشخصي', group: 'الحضور والانصراف' },
+  { id: 'attendance:self_request', label: 'تقديم طلب حضور / بريك / انصراف للموافقة', group: 'الحضور والانصراف' },
   { id: 'attendance:kiosk', label: 'تسجيل حضور كشك العمال / QR', group: 'الحضور والانصراف' },
   { id: 'attendance:read', label: 'عرض سجل الحضور التفصيلي والبريك', group: 'الحضور والانصراف' },
   { id: 'attendance:write', label: 'تسجيل حضور وانصراف للجميع وتحديد مدة البريك', group: 'الحضور والانصراف' },
+  { id: 'attendance:requests_approve', label: 'مراجعة واعتماد أو رفض طلبات حضور الموظفين', group: 'الحضور والانصراف' },
   { id: 'attendance:verify', label: 'تأكيد ومطابقة حضور الموظفين بالكاميرات في الميعاد ✓', group: 'الحضور والانصراف' },
+  { id: 'attendance:hr_review', label: 'مراجعة HR للتأخيرات والإغلاق التلقائي للورديات', group: 'الحضور والانصراف' },
+  { id: 'attendance:policy_manage', label: 'تعديل سياسات الحضور وسماحية التأخير والإغلاق التلقائي', group: 'الحضور والانصراف' },
   { id: 'trucks:read', label: 'عرض سجل عربيات البضاعة', group: 'الموردون والطلبيات' },
   { id: 'trucks:write', label: 'تسجيل وصول وإنهاء استلام العربيات', group: 'الموردون والطلبيات' },
   { id: 'suppliers:clear_return', label: 'تسوية ومسح تنبيهات مرتجعات الموردين', group: 'الموردون والطلبيات' },
@@ -205,6 +225,9 @@ export const ALL_PERMISSIONS: PermissionItem[] = [
   { id: 'walkie:all_channels', label: 'الدخول والاستماع والتحدث في جميع قنوات اللاسلكي', group: 'التواصل والبروفايل' },
   { id: 'profile:view', label: 'عرض البروفايل الشخصي والباسورد والسجل الفردي', group: 'التواصل والبروفايل' },
   { id: 'profile:edit_self', label: 'تعديل الصورة الشخصية واسم المستخدم وكلمة المرور الخاصة بي', group: 'التواصل والبروفايل' },
+  { id: 'payroll:read', label: 'عرض كشوف الرواتب والبدلات والخصومات', group: 'الرواتب والمالية' },
+  { id: 'payroll:manage', label: 'إدارة الرواتب وأجور الموظفين والمكافآت والسلف والخصومات', group: 'الرواتب والمالية' },
+  { id: 'payroll:export', label: 'تصدير كشوف الرواتب وقسائم الدفع (Excel / PDF)', group: 'الرواتب والمالية' },
   { id: 'reports:view', label: 'عرض لوحة التقارير الشاملة والسجل الزمني الموحد', group: 'الإدارة والأمان' },
   { id: 'reports:export', label: 'تصدير تقارير Excel و Word و WhatsApp', group: 'الإدارة والأمان' },
   { id: 'records:manage', label: 'تعديل وحذف أي سجل تشغيلي (حضور، عربيات، نواقص، ملاحظات)', group: 'الإدارة والأمان' },
@@ -214,6 +237,7 @@ export const ALL_PERMISSIONS: PermissionItem[] = [
   { id: 'settings:manage', label: 'تعديل إعدادات الفرع والمزامنة السحابية', group: 'الإدارة والأمان' },
   { id: 'backup:manage', label: 'تصدير واستعادة النسخ الاحتياطية الكاملة', group: 'الإدارة والأمان' },
   { id: 'users:manage', label: 'إدارة المستخدمين والأدوار والصلاحيات المخصصة', group: 'الإدارة والأمان' },
+  { id: 'roles:manage', label: 'إنشاء وتعديل وحذف الأدوار المخصصة', group: 'الإدارة والأمان' },
   { id: 'schedule:read', label: 'عرض جدول الإجازات الأسبوعي', group: 'جدول الإجازات' },
   { id: 'schedule:manage', label: 'إدارة وتعديل جدول الإجازات واعتماد التبديلات', group: 'جدول الإجازات' },
   { id: 'schedule:swap_request', label: 'طلب تبديل/ترحيل الإجازة والموافقة على تبديل الزملاء', group: 'جدول الإجازات' },
@@ -223,6 +247,7 @@ export const ATTENDANCE_AUTHORIZED_ROLES = [
   'owner',
   'manager',
   'supervisor',
+  'hr',
   'security',
   'cctv',
 ] as const;
@@ -239,7 +264,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   manager: [
     'attendance:read',
     'attendance:write',
+    'attendance:self_request',
+    'attendance:requests_approve',
     'attendance:verify',
+    'attendance:hr_review',
+    'attendance:policy_manage',
     'trucks:read',
     'trucks:write',
     'suppliers:clear_return',
@@ -256,6 +285,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'walkie:all_channels',
     'profile:view',
     'profile:edit_self',
+    'payroll:read',
+    'payroll:export',
     'reports:view',
     'reports:export',
     'records:manage',
@@ -263,6 +294,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'suppliers:manage',
     'audit:view',
     'settings:manage',
+    'roles:manage',
     'schedule:read',
     'schedule:manage',
     'schedule:swap_request',
@@ -270,6 +302,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   supervisor: [
     'attendance:read',
     'attendance:write',
+    'attendance:self_request',
+    'attendance:requests_approve',
     'attendance:verify',
     'trucks:read',
     'trucks:write',
@@ -296,8 +330,41 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:manage',
     'schedule:swap_request',
   ],
+  hr: [
+    'attendance:read',
+    'attendance:write',
+    'attendance:self_request',
+    'attendance:hr_review',
+    'attendance:policy_manage',
+    'staff:manage',
+    'schedule:read',
+    'schedule:manage',
+    'schedule:swap_request',
+    'reports:view',
+    'reports:export',
+    'audit:view',
+    'records:manage',
+    'profile:view',
+    'profile:edit_self',
+    'chat:read',
+    'chat:write',
+  ],
+  accountant: [
+    'attendance:read',
+    'attendance:self_request',
+    'payroll:read',
+    'payroll:manage',
+    'payroll:export',
+    'reports:view',
+    'reports:export',
+    'profile:view',
+    'profile:edit_self',
+    'chat:read',
+    'chat:write',
+  ],
   cashier: [
     'attendance:read',
+    'attendance:self_request',
     'shortages:read',
     'shortages:write',
     'notes:read',
@@ -312,8 +379,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:swap_request',
   ],
   cctv: [
+    'attendance:kiosk',
     'attendance:read',
     'attendance:write',
+    'attendance:self_request',
+    'attendance:requests_approve',
     'attendance:verify',
     'trucks:read',
     'trucks:write',
@@ -333,8 +403,11 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:read',
   ],
   security: [
+    'attendance:kiosk',
     'attendance:read',
     'attendance:write',
+    'attendance:self_request',
+    'attendance:requests_approve',
     'trucks:read',
     'trucks:write',
     'suppliers:clear_return',
@@ -351,6 +424,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:read',
   ],
   hall: [
+    'attendance:self_request',
     'shortages:read',
     'shortages:write',
     'notes:read',
@@ -364,6 +438,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:read',
   ],
   warehouse: [
+    'attendance:self_request',
     'trucks:read',
     'trucks:write',
     'suppliers:clear_return',
@@ -381,6 +456,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'schedule:read',
   ],
   delivery: [
+    'attendance:self_request',
     'shortages:read',
     'notes:read',
     'notes:write',
@@ -407,6 +483,8 @@ export function getPrimaryWalkieChannelForRole(role: string): WalkieChannelId {
     case 'owner':
     case 'manager':
     case 'supervisor':
+    case 'hr':
+    case 'accountant':
     case 'cctv':
       return 'supervisor';
     case 'hall':
@@ -440,9 +518,31 @@ export function resolveAllowedWalkieChannels(
 export function inferDefaultRoleFromDepartment(department = '', roleTitle = ''): string {
   const dept = String(department || '').trim();
   const title = String(roleTitle || '').trim();
+  const deptLower = dept.toLowerCase();
+  const titleLower = title.toLowerCase();
   if (title.includes('كاميرات') || dept.includes('كاميرات')) return 'cctv';
   if (dept === 'نظافة' || title.includes('نظافة')) return 'none';
   if (dept.includes('أمن') || title.includes('أمن') || title.includes('حارس')) return 'security';
+  if (
+    dept.includes('موارد بشرية') ||
+    dept.includes('شؤون') ||
+    /\bhr\b/.test(deptLower) ||
+    title.includes('موارد بشرية') ||
+    title.includes('شؤون') ||
+    /\bhr\b/.test(titleLower)
+  ) {
+    return 'hr';
+  }
+  if (
+    dept.includes('محاسب') ||
+    dept.includes('حسابات') ||
+    deptLower.includes('accountant') ||
+    title.includes('محاسب') ||
+    title.includes('حسابات') ||
+    titleLower.includes('accountant')
+  ) {
+    return 'accountant';
+  }
   if (dept === 'المدير' || title.includes('مدير')) return 'manager';
   if (dept.includes('إدارة') || dept.includes('مشرف') || title.includes('مشرف')) return 'supervisor';
   if (dept.includes('كاشير') || title.includes('كاشير')) return 'cashier';

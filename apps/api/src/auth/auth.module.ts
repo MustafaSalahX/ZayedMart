@@ -33,12 +33,22 @@ const LOGIN_ROLE_ORDER = [
   'owner',
   'manager',
   'supervisor',
+  'hr',
+  'accountant',
   'cashier',
   'cctv',
   'security',
   'hall',
   'warehouse',
   'delivery',
+];
+
+const KIOSK_UNLOCK_REQUIRED_PERMS = [
+  'attendance:kiosk',
+  'attendance:write',
+  'users:manage',
+  'settings:manage',
+  'staff:manage',
 ];
 
 @Controller('api')
@@ -50,6 +60,52 @@ export class AuthController {
   });
 
   constructor(private readonly db: DatabaseService) {}
+
+  private async loadActiveCustomRoles(): Promise<any[]> {
+    const rows = await this.db
+      .queryAll<any>('SELECT * FROM custom_roles WHERE is_active = 1 ORDER BY created_at ASC')
+      .catch(() => []);
+    return rows.map((r) => ({
+      id: r.id,
+      label: r.label,
+      shortLabel: String(r.short_label || r.label || r.id).trim(),
+      short_label: String(r.short_label || r.label || r.id).trim(),
+      description: r.description || '',
+      icon: r.icon || 'badge',
+      color: r.color || '#22A05B',
+      isCustom: true,
+      is_system: Number(r.is_system || 0),
+      is_active: Number(r.is_active ?? 1),
+    }));
+  }
+
+  private async resolveRoleMetaForAuth(role: string): Promise<{
+    label: string;
+    shortLabel: string;
+    icon: string;
+    color: string;
+  }> {
+    if (ROLES_METADATA[role]) {
+      return ROLES_METADATA[role];
+    }
+    const custom = await this.db
+      .queryOne<any>('SELECT * FROM custom_roles WHERE id = ? AND is_active = 1 LIMIT 1', [role])
+      .catch(() => null);
+    if (custom) {
+      return {
+        label: custom.label,
+        shortLabel: String(custom.short_label || custom.label || role).trim(),
+        icon: custom.icon || 'badge',
+        color: custom.color || '#22A05B',
+      };
+    }
+    return {
+      label: role,
+      shortLabel: role,
+      icon: 'person',
+      color: '#0B57D0',
+    };
+  }
 
   @Public()
   @Get('auth/store-info')
@@ -68,6 +124,8 @@ export class AuthController {
   async getProfiles() {
     const settings = await this.db.getSettingsMap();
     const showRoleCards = settings.login_show_role_cards !== 'false';
+    const customRoles = await this.loadActiveCustomRoles();
+    const customRoleMap = new Map<string, any>(customRoles.map((r) => [r.id, r]));
     let profiles: any[] = [];
 
     if (showRoleCards) {
@@ -88,12 +146,13 @@ export class AuthController {
 
       profiles = users
         .map((u) => {
-          const roleMeta = ROLES_METADATA[u.role] || {
-            label: u.role,
-            shortLabel: u.role,
-            icon: 'person',
-            color: '#0B57D0',
-          };
+          const roleMeta = ROLES_METADATA[u.role] ||
+            customRoleMap.get(u.role) || {
+              label: u.role,
+              shortLabel: u.role,
+              icon: 'person',
+              color: '#0B57D0',
+            };
           const rp = policyMap.get(u.role) || null;
           const emp = u.employee_id ? empMap.get(u.employee_id) || null : null;
           const avatarUrl = this.db.resolveEffectiveAvatarUrl(u, emp, rp);
@@ -129,6 +188,7 @@ export class AuthController {
       branch_name: settings.branch_name || 'الفرع الرئيسي',
       login_show_role_cards: showRoleCards,
       profiles,
+      customRoles,
     };
   }
 
@@ -276,11 +336,20 @@ export class AuthController {
         matchedUser.role
       );
 
-      const roleMeta = ROLES_METADATA[hydratedMatchedUser.role] || {
-        label: hydratedMatchedUser.role,
-      };
+      const roleMeta = await this.resolveRoleMetaForAuth(hydratedMatchedUser.role);
+      const basePayload = this.db.buildPublicUserPayload(
+        hydratedMatchedUser,
+        empRow,
+        rolePolicyRow
+      );
       const publicUser = {
-        ...this.db.buildPublicUserPayload(hydratedMatchedUser, empRow, rolePolicyRow),
+        ...basePayload,
+        role_label: roleMeta.label || basePayload.role_label,
+        avatar_color:
+          hydratedMatchedUser.avatar_color ||
+          rolePolicyRow?.avatar_color ||
+          roleMeta.color ||
+          basePayload.avatar_color,
         preferences: userPreferences,
       };
 
@@ -309,10 +378,21 @@ export class AuthController {
 
   @Get('auth/me')
   async me(@CurrentAuth() auth: AuthContext) {
+    const customRoles = await this.loadActiveCustomRoles();
+    const customMatch = !ROLES_METADATA[auth.user.role]
+      ? customRoles.find((r) => r.id === auth.user.role)
+      : null;
+    const enrichedUser = customMatch
+      ? {
+          ...auth.user,
+          role_label: customMatch.label || auth.user.role_label,
+        }
+      : auth.user;
     return {
       ok: true,
-      user: auth.user,
+      user: enrichedUser,
       permissions: auth.permissions,
+      customRoles,
     };
   }
 
@@ -322,6 +402,7 @@ export class AuthController {
     await this.db.execute('UPDATE user_sessions SET revoked = 1 WHERE id = ?', [
       auth.sessionId,
     ]);
+    this.db.invalidateAuthCache();
     await this.db.recordAuditLog({
       userId: auth.user.id,
       userName: auth.user.display_name,
@@ -352,6 +433,7 @@ export class AuthController {
     await this.db.execute('UPDATE user_sessions SET revoked = 1 WHERE id = ?', [
       auth.sessionId,
     ]);
+    this.db.invalidateAuthCache();
     const ip = getClientIp(req);
     const token = await this.db.issueSessionForUser(
       kioskUser,
@@ -383,6 +465,195 @@ export class AuthController {
       },
       permissions,
     };
+  }
+
+  @Post('auth/unlock-from-kiosk')
+  @HttpCode(200)
+  @RequireAnyPermission([
+    'attendance:kiosk',
+    'attendance:write',
+    'users:manage',
+    'settings:manage',
+    'staff:manage',
+  ])
+  async unlockFromKiosk(
+    @Body() body: any,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    try {
+      const ip = getClientIp(req);
+      const targetKey = `kiosk_unlock:${ip}`;
+      const blockCheck = this.rateLimiter.checkBlocked(ip, targetKey);
+      if (blockCheck.blocked) {
+        return res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: `تم إيقاف المحاولات مؤقتاً لحماية النظام. حاول بعد ${blockCheck.retryAfterSec} ثانية.`,
+        });
+      }
+
+      const rawPassword = normalizeDigits(String(body?.password ?? body?.pin ?? '').trim());
+      if (!rawPassword) {
+        return res.status(400).json({
+          ok: false,
+          error: 'يرجى إدخال كلمة المرور لإلغاء قفل وضع الكشك',
+        });
+      }
+
+      const activeUsers = await this.db.queryAll<any>(
+        "SELECT * FROM system_users WHERE is_active = 1 AND role != 'kiosk'"
+      );
+      let matchedUser: any = null;
+      for (const candidate of activeUsers) {
+        if (verifyPinHash(rawPassword, candidate.pin_salt, candidate.pin_hash)) {
+          matchedUser = candidate;
+          break;
+        }
+      }
+
+      if (!matchedUser) {
+        const matchedEmp = await this.db.queryOne<any>(
+          `SELECT * FROM employees
+           WHERE is_active = 1
+             AND emp_code = ?
+             AND COALESCE(login_enabled, 1) = 1
+             AND COALESCE(system_role, '') NOT IN ('none', 'kiosk', '')
+             AND NOT EXISTS (SELECT 1 FROM system_users su WHERE su.employee_id = employees.id)
+           LIMIT 1`,
+          [rawPassword]
+        );
+        if (matchedEmp) {
+          matchedUser = await this.db.syncEmployeeLoginAccount(matchedEmp);
+        }
+      }
+
+      if (!matchedUser) {
+        const failInfo = this.rateLimiter.recordFailure(ip, targetKey);
+        await this.db.recordAuditLog({
+          userId: auth.user.id,
+          userName: auth.user.display_name,
+          role: auth.user.role,
+          action: failInfo.lockedNow
+            ? 'حظر مؤقت عند محاولة الخروج من الكشك'
+            : 'فشل إلغاء قفل وضع الكشك (كلمة مرور غير صحيحة)',
+          details: failInfo.lockedNow
+            ? 'تم قفل محاولات فك الكشك لمدة 60 ثانية'
+            : `محاولة فاشلة لفك الكشك (متبقي ${failInfo.remaining} محاولات)`,
+          ip,
+          severity: failInfo.lockedNow ? 'critical' : 'warning',
+        });
+        return res.status(failInfo.lockedNow ? 429 : 401).json({
+          ok: false,
+          error: failInfo.lockedNow
+            ? 'تم قفل المحاولات لمدة 60 ثانية بسبب تكرار كلمة المرور الخاطئة!'
+            : 'كلمة المرور غير صحيحة',
+        });
+      }
+
+      const permissions = await this.db.getRolePermissions(
+        matchedUser.role,
+        matchedUser.custom_permissions_json
+      );
+      const isAuthorized =
+        matchedUser.role === 'owner' ||
+        KIOSK_UNLOCK_REQUIRED_PERMS.some((perm) => permissions.includes(perm));
+
+      if (!isAuthorized) {
+        await this.db.recordAuditLog({
+          userId: matchedUser.id,
+          userName: matchedUser.display_name,
+          role: matchedUser.role,
+          action: 'رفض محاولة إلغاء قفل الكشك (صلاحية غير كافية)',
+          details: `حساب "${matchedUser.display_name}" (${matchedUser.role}) لا يملك صلاحية فتح/قفل وضع الكشك`,
+          ip,
+          severity: 'warning',
+        });
+        return res.status(403).json({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'هذا الحساب غير مصرح له بالخروج من وضع الكشك — يلزم حساب الأمن أو الكاميرات أو الإدارة',
+        });
+      }
+
+      this.rateLimiter.reset(ip, targetKey);
+      const nowIso = new Date().toISOString();
+
+      await this.db.execute('UPDATE user_sessions SET revoked = 1 WHERE id = ?', [
+        auth.sessionId,
+      ]);
+      this.db.invalidateAuthCache();
+
+      await this.db.execute('UPDATE system_users SET last_login_at = ? WHERE id = ?', [
+        nowIso,
+        matchedUser.id,
+      ]);
+
+      const [token, rolePolicyRowRaw, empRowRaw, userPreferences, roleMeta] = await Promise.all([
+        this.db.issueSessionForUser(
+          matchedUser,
+          ip,
+          String(req.headers['user-agent'] || '')
+        ),
+        this.db.queryOne<any>('SELECT * FROM role_policies WHERE role = ? LIMIT 1', [
+          matchedUser.role,
+        ]),
+        matchedUser.employee_id
+          ? this.db.queryOne<any>('SELECT * FROM employees WHERE id = ? LIMIT 1', [
+              matchedUser.employee_id,
+            ])
+          : Promise.resolve(null),
+        this.db.loadUserPreferences(matchedUser),
+        this.resolveRoleMetaForAuth(matchedUser.role),
+      ]);
+
+      const {
+        userRow: hydratedMatchedUser,
+        empRow,
+        rolePolicyRow,
+      } = await this.db.hydrateUserBundle(
+        matchedUser,
+        empRowRaw,
+        rolePolicyRowRaw,
+        matchedUser.role
+      );
+
+      const basePayload = this.db.buildPublicUserPayload(
+        hydratedMatchedUser,
+        empRow,
+        rolePolicyRow
+      );
+      const publicUser = {
+        ...basePayload,
+        role_label: roleMeta.label || basePayload.role_label,
+        avatar_color:
+          hydratedMatchedUser.avatar_color ||
+          rolePolicyRow?.avatar_color ||
+          roleMeta.color ||
+          basePayload.avatar_color,
+        preferences: userPreferences,
+      };
+
+      await this.db.recordAuditLog({
+        userId: matchedUser.id,
+        userName: matchedUser.display_name,
+        role: matchedUser.role,
+        action: 'إلغاء قفل وضع الكشك والعودة للجلسة',
+        details: `تمت العودة السلسة لحساب "${matchedUser.display_name}" (${roleMeta.label}) من شاشة الكشك`,
+        ip,
+        severity: 'info',
+      });
+
+      return res.json({
+        ok: true,
+        token,
+        user: publicUser,
+        permissions,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, error: err.message });
+    }
   }
 
   @Get('profile/me')
@@ -632,6 +903,7 @@ export class AuthController {
         userRow?.role ||
         empRow?.system_role ||
         inferDefaultRoleFromDepartment(empRow?.department, empRow?.role_title);
+      const resolvedRoleMeta = await this.resolveRoleMetaForAuth(resolvedRole);
 
       return res.json({
         ok: true,
@@ -641,10 +913,10 @@ export class AuthController {
           user_id: userRow?.id || '',
           emp_code: empRow?.emp_code || '',
           name: personName,
-          department: empRow?.department || ROLES_METADATA[resolvedRole]?.shortLabel || '',
-          role_title: empRow?.role_title || ROLES_METADATA[resolvedRole]?.label || '',
+          department: empRow?.department || resolvedRoleMeta.shortLabel || '',
+          role_title: empRow?.role_title || resolvedRoleMeta.label || '',
           role: resolvedRole,
-          role_label: ROLES_METADATA[resolvedRole]?.label || resolvedRole,
+          role_label: resolvedRoleMeta.label || resolvedRole,
           shift_start: empRow?.shift_start || '08:00',
           shift_end: empRow?.shift_end || '20:00',
           phone: empRow?.phone || '',

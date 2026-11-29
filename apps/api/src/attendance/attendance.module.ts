@@ -22,6 +22,7 @@ import {
 } from '../common/decorators';
 import { DatabaseService } from '../database/database.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { AttendanceRequestsController } from './attendance-requests.controller';
 
 @Controller('api/attendance')
 export class AttendanceController {
@@ -39,9 +40,7 @@ export class AttendanceController {
     @Res() res: Response
   ) {
     try {
-      const canRecord =
-        auth.has('attendance:write') ||
-        (auth.user.role === 'kiosk' && auth.has('attendance:kiosk'));
+      const canRecord = auth.has('attendance:write') || auth.has('attendance:kiosk');
       if (!canRecord) {
         return res.status(403).json({
           error: 'تسجيل الحضور والانصراف متاح فقط للأدمن والمدير والمشرف والأمن ومراقب الكاميرات',
@@ -103,9 +102,10 @@ export class AttendanceController {
         allowed_break_minutes: isFullWrite ? allowed_break_minutes : 0,
         break_reason: isFullWrite ? break_reason : '',
         allow_reopen_shift: canReopen,
+        source: auth.user.role === 'kiosk' ? 'kiosk' : 'direct',
         actorUser: auth.user,
         ip: getClientIp(req),
-      });
+      } as any);
 
       await this.realtime.broadcastStoreUpdate('attendance');
       return res.status(201).json({ ok: true, log: created });
@@ -124,9 +124,7 @@ export class AttendanceController {
     @Res() res: Response
   ) {
     try {
-      const canRecord =
-        auth.has('attendance:write') ||
-        (auth.user.role === 'kiosk' && auth.has('attendance:kiosk'));
+      const canRecord = auth.has('attendance:write') || auth.has('attendance:kiosk');
       if (!canRecord) {
         return res.status(403).json({
           error: 'تسجيل الحضور والانصراف متاح فقط للأدمن والمدير والمشرف والأمن ومراقب الكاميرات',
@@ -233,9 +231,10 @@ export class AttendanceController {
         allowed_break_minutes,
         break_reason,
         allow_reopen_shift: canReopen,
+        source: auth.user.role === 'kiosk' ? 'kiosk' : 'qr',
         actorUser: auth.user,
         ip: getClientIp(req),
-      });
+      } as any);
 
       await this.realtime.broadcastStoreUpdate('attendance_qr');
       return res.status(201).json({
@@ -636,9 +635,41 @@ export class AttendanceController {
       return res.status(500).json({ error: err.message });
     }
   }
+
+  @Post('sweep-auto-checkout')
+  @HttpCode(200)
+  @RequireAnyPermission(['attendance:hr_review', 'attendance:write', 'settings:manage'])
+  async sweepAutoCheckout(
+    @Body() body: any,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    try {
+      const branchId = String(body?.branch_id || 'main').trim() || 'main';
+      const result = (await (this.db as any).sweepOverdueOpenShifts?.(branchId)) ?? {
+        closedCount: 0,
+        shifts: [],
+      };
+      if (Number(result?.closedCount || 0) > 0) {
+        await this.db.recordAuditLog({
+          userId: auth.user.id,
+          userName: auth.user.display_name,
+          role: auth.user.role,
+          action: 'فحص وإغلاق الورديات المتجاوزة تلقائياً',
+          details: `تم إغلاق ${result.closedCount} وردية منتهية الصلاحية للفرع (${branchId})`,
+          ip: getClientIp(req),
+        });
+        await this.realtime.broadcastStoreUpdate('attendance_auto_checkout_sweep');
+      }
+      return res.status(200).json({ ok: true, ...result });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
 }
 
 @Module({
-  controllers: [AttendanceController],
+  controllers: [AttendanceController, AttendanceRequestsController],
 })
 export class AttendanceModule {}
