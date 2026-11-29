@@ -8,7 +8,11 @@ import { AuthGuard } from './common/guards/auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { DatabaseModule } from './database/database.module';
 import { EmployeesModule } from './employees/employees.module';
+import { HrModule } from './hr/hr.module';
 import { NotesModule } from './notes/notes.module';
+import { OdooModule } from './odoo/odoo.module';
+import { PayrollModule } from './payroll/payroll.module';
+import { ProfileModule } from './profile/profile.module';
 import { RbacModule } from './rbac/rbac.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { SchedulesModule } from './schedules/schedules.module';
@@ -33,6 +37,10 @@ import { WalkieModule } from './walkie/walkie.module';
     WalkieModule,
     SchedulesModule,
     SettingsModule,
+    OdooModule,
+    HrModule,
+    PayrollModule,
+    ProfileModule,
   ],
   providers: [
     {
