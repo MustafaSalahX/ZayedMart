@@ -4,12 +4,11 @@ import { useThemeArchitecture } from '../lib/themeContext.jsx';
 import { BottomSheet, Button, GroupedList, GroupedRow, Icon } from './ui/index.js';
 
 /**
- * Adaptive 5-Architecture Mobile Bottom Dock (`BottomNav`):
- * - minimal-hairline: edge-to-edge 1px border-t, bare monochrome icons + 4px active ink dot (0 pills!)
- * - floating-glass-dock: detached iOS 26 floating pill capsule (`rounded-[28px]`) + liquid active bubble
- * - editorial-hairline: edge-to-edge warm dock with fine 2px champagne top active rule
- * - floating-studio-dock: detached crisp studio dock (`rounded-2xl`) + sharp active tile
- * - classic-m3-pill: clean M3 bottom bar with tonal pill indicator
+ * Adaptive Mobile Bottom Dock (`BottomNav`):
+ * - fresh-pill-dock (Default ZayedMart V5): Crisp white #FFFFFF bar, 1px hairline border,
+ *   max 5 primary tabs (with overflow BottomSheet when >5), active fresh green #22A05B pill.
+ * - Preserves minimal-hairline, floating-glass-dock, editorial-hairline, floating-studio-dock,
+ *   shadcn-dock, and classic-m3-pill compatibility modes.
  */
 export default function BottomNav({
   activeTab,
@@ -27,6 +26,7 @@ export default function BottomNav({
   const arch = useThemeArchitecture();
   const dockLayout = arch.shell.bottomNavLayout;
 
+  const isFresh = dockLayout === 'fresh-pill-dock';
   const isShadcn = dockLayout === 'shadcn-dock';
   const isMinimal = dockLayout === 'minimal-hairline';
   const isGlass = dockLayout === 'floating-glass-dock';
@@ -54,7 +54,7 @@ export default function BottomNav({
     }
   }
 
-  const needsMoreHub = items.length > 4;
+  const needsMoreHub = items.length > 5;
   let visibleTabs = items;
   let hiddenTabs = [];
 
@@ -80,19 +80,56 @@ export default function BottomNav({
 
   const formatBadgeCount = (n) => (n > 99 ? '99+' : n);
 
-  const navContainerCls = isShadcn
-    ? 'md:hidden fixed bottom-0 inset-x-0 z-35 bg-canvas/95 border-t border-line px-2 py-1 pb-[calc(0.25rem+var(--safe-bottom))]'
+  const navContainerCls = isFresh
+    ? 'md:hidden fixed bottom-0 inset-x-0 z-35 bg-surface border-t border-line pb-[var(--safe-bottom)]'
+    : isShadcn
+    ? 'md:hidden fixed bottom-0 inset-x-0 z-35 bg-surface border-t border-line px-2 py-1 pb-[calc(0.25rem+var(--safe-bottom))]'
     : isGlass
     ? 'md:hidden fixed bottom-[calc(var(--safe-bottom)+0.75rem)] inset-x-3.5 max-w-[420px] mx-auto z-35 g-glass-dock rounded-[28px] p-1.5'
     : isModern
     ? 'md:hidden fixed bottom-[calc(var(--safe-bottom)+0.625rem)] inset-x-3 max-w-[420px] mx-auto z-35 rounded-2xl bg-surface-elevated border border-line shadow-[var(--g-shadow-elevated)] p-1.5'
-    : isMinimal
+    : isMinimal || isElegant
     ? 'md:hidden fixed bottom-0 inset-x-0 z-35 g-bottom-nav'
-    : isElegant
-    ? 'md:hidden fixed bottom-0 inset-x-0 z-35 g-bottom-nav'
-    : 'md:hidden fixed bottom-0 inset-x-0 z-35 g-bottom-nav shadow-[var(--g-shadow-elevated)]';
+    : 'md:hidden fixed bottom-0 inset-x-0 z-35 g-bottom-nav';
 
   const renderSlot = ({ id, icon, label, active, badge, badgeTone, onClick, ariaExpanded }) => {
+    if (isFresh) {
+      return (
+        <button
+          key={id}
+          type="button"
+          aria-current={active ? 'page' : undefined}
+          aria-expanded={ariaExpanded}
+          onClick={onClick}
+          className="flex flex-col items-center justify-center gap-1 min-h-[50px] py-1.5 px-0.5 min-w-0 relative active:scale-[0.96] transition-transform duration-150 cursor-pointer"
+        >
+          <span
+            className={`relative w-full max-w-[52px] h-8 rounded-full flex items-center justify-center transition-[background-color,color] duration-150 ${
+              active
+                ? 'bg-primary-solid text-on-primary'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Icon name={icon} size={20} filled={active} />
+            {badge > 0 && (
+              <span
+                className={`absolute -top-1 end-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center num-ltr leading-none ${badgeTone}`}
+              >
+                {formatBadgeCount(badge)}
+              </span>
+            )}
+          </span>
+          <span
+            className={`text-[11px] leading-none truncate max-w-full px-0.5 ${
+              active ? 'font-bold text-primary' : 'font-medium text-ink-muted'
+            }`}
+          >
+            {label}
+          </span>
+        </button>
+      );
+    }
+
     if (isShadcn) {
       return (
         <button
@@ -103,7 +140,7 @@ export default function BottomNav({
           onClick={onClick}
           className={`flex flex-col items-center justify-center gap-1 min-h-[52px] py-1 px-1 rounded-[var(--g-radius-md)] min-w-0 relative transition-[background-color,color,transform] duration-150 ease-[var(--g-ease-out)] active:scale-[0.96] cursor-pointer ${
             active
-              ? 'bg-surface-2 text-ink font-semibold'
+              ? 'bg-primary-container text-on-primary-container font-semibold'
               : 'bg-transparent text-ink-muted hover:text-ink font-medium'
           }`}
         >
@@ -176,7 +213,7 @@ export default function BottomNav({
           onClick={onClick}
           className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] py-1.5 px-1 rounded-[22px] min-w-0 relative transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--g-ease-out)] active:scale-[0.95] cursor-pointer ${
             active
-              ? 'bg-glass-pill text-primary shadow-[var(--g-glass-pill-specular)]'
+              ? 'bg-glass-pill text-primary'
               : 'text-ink-muted hover:text-ink'
           }`}
         >
@@ -320,7 +357,9 @@ export default function BottomNav({
       <nav aria-label="التنقل الرئيسي للموبايل" className={navContainerCls}>
         <div
           className={`grid ${colClass} items-center ${
-            isShadcn || isGlass || isModern
+            isFresh
+              ? 'h-16 px-1 gap-0.5'
+              : isShadcn || isGlass || isModern
               ? 'gap-1'
               : isMinimal
               ? 'h-[60px] px-1 gap-0.5'
@@ -353,7 +392,7 @@ export default function BottomNav({
         </div>
       </nav>
 
-      {/* Detoxed More Hub Sheet — Clean GroupedList Hairline Rows */}
+      {/* Overflow Hub Sheet — Clean Hairline Rows */}
       <BottomSheet
         open={moreOpen}
         onClose={() => setMoreOpen(false)}
@@ -437,7 +476,7 @@ export default function BottomNav({
               )}
               {canUseWalkie && (
                 <Button
-                  variant="dark"
+                  variant="primary"
                   size="md"
                   icon="podcasts"
                   iconFilled

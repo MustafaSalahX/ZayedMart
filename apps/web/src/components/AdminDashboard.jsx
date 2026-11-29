@@ -204,6 +204,7 @@ export default function AdminDashboard({
       {subTab === 'staff' && canManageStaff && (
         <DashboardStaffTab
           employees={data?.employees || []}
+          customRoles={data?.customRoles || []}
           role={role}
           onOpenQrModal={onOpenQrModal}
           onOpenPersonLog={onOpenPersonLog}

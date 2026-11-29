@@ -138,10 +138,14 @@ export function isApiConnectedMode(connectionMode) {
 
 export const ALL_PERMISSION_IDS = [
   'attendance:self',
+  'attendance:self_request',
   'attendance:kiosk',
   'attendance:read',
   'attendance:write',
+  'attendance:requests_approve',
   'attendance:verify',
+  'attendance:hr_review',
+  'attendance:policy_manage',
   'trucks:read',
   'trucks:write',
   'suppliers:clear_return',
@@ -158,6 +162,9 @@ export const ALL_PERMISSION_IDS = [
   'walkie:all_channels',
   'profile:view',
   'profile:edit_self',
+  'payroll:read',
+  'payroll:manage',
+  'payroll:export',
   'reports:view',
   'reports:export',
   'staff:manage',
@@ -166,6 +173,7 @@ export const ALL_PERMISSION_IDS = [
   'settings:manage',
   'backup:manage',
   'users:manage',
+  'roles:manage',
   'records:manage',
   'schedule:read',
   'schedule:manage',
@@ -270,6 +278,28 @@ export function setAuthSession(token, user, permissions = []) {
   if (typeof window === 'undefined') return;
   localStorage.setItem(AUTH_TOKEN_KEY, token);
   localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ user, permissions }));
+}
+
+export function getStoredAuthSession() {
+  return getCachedAuthSession();
+}
+
+export function saveAuthSession(sessionOrToken, userArg, permissionsArg = []) {
+  if (sessionOrToken && typeof sessionOrToken === 'object') {
+    const token = String(sessionOrToken.token || '').trim();
+    const user = sessionOrToken.user || null;
+    const permissions = Array.isArray(sessionOrToken.permissions)
+      ? sessionOrToken.permissions
+      : [];
+    if (!token || !user?.id) return null;
+    setAuthSession(token, user, permissions);
+    return { token, user, permissions };
+  }
+  const token = String(sessionOrToken || '').trim();
+  if (!token || !userArg?.id) return null;
+  const permissions = Array.isArray(permissionsArg) ? permissionsArg : [];
+  setAuthSession(token, userArg, permissions);
+  return { token, user: userArg, permissions };
 }
 
 export function clearAuthSession() {
@@ -592,7 +622,7 @@ export async function lockDeviceToKiosk() {
         if (res.status === 401) notifyAuthInvalidated();
         throw new Error(json.error || 'تعذر قفل الجهاز على وضع الكشك');
       }
-      setAuthSession(json.token, json.user, json.permissions);
+      saveAuthSession(json);
       return json;
     }
   } catch (err) {
@@ -610,8 +640,47 @@ export async function lockDeviceToKiosk() {
   };
   const kioskPerms = DEFAULT_ROLE_PERMISSIONS.kiosk || ['attendance:kiosk'];
   const kioskToken = 'DIRECT_CLOUD_KIOSK';
-  setAuthSession(kioskToken, kioskUser, kioskPerms);
+  saveAuthSession(kioskToken, kioskUser, kioskPerms);
   return { ok: true, token: kioskToken, user: kioskUser, permissions: kioskPerms };
+}
+
+export async function unlockFromKiosk(passwordOrPayload) {
+  const rawPassword =
+    passwordOrPayload && typeof passwordOrPayload === 'object'
+      ? passwordOrPayload.password ?? passwordOrPayload.pin ?? ''
+      : passwordOrPayload;
+  const password = normalizeDigitsClient(String(rawPassword || '')).trim();
+  if (!password) {
+    throw new Error('يرجى إدخال كلمة المرور لإلغاء قفل وضع الكشك');
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      '/api/auth/unlock-from-kiosk',
+      {
+        method: 'POST',
+        headers: buildHeaders(true),
+        body: JSON.stringify({ password }),
+      },
+      6000
+    );
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        const err = new Error(json.error || 'كلمة المرور غير صحيحة');
+        err.status = res.status;
+        err.code = json.code || '';
+        throw err;
+      }
+      saveAuthSession(json);
+      return json;
+    }
+    throw new Error('Local server unavailable');
+  } catch (err) {
+    if (err.status) throw err;
+    throw new Error('تعذر الاتصال بالخادم لإلغاء قفل وضع الكشك');
+  }
 }
 
 export function getDirectCloudCredentials() {
@@ -1229,7 +1298,7 @@ function canSessionRecordAttendance(session) {
   return (
     role === 'owner' ||
     role === 'kiosk' ||
-    hasPermission(perms, role, 'attendance:write')
+    hasAnyPermission(perms, role, ['attendance:write', 'attendance:kiosk'])
   );
 }
 
@@ -2686,4 +2755,144 @@ export async function updateAccountCredentials(userId, payload = {}) {
     mergeSessionUser(res.account || cached.user, res.token);
   }
   return res;
+}
+
+// ============================================================================
+// V5 ENTERPRISE ENDPOINTS (SELF-REQUESTS, HR, PAYROLL, CALENDAR, RBAC, ODOO)
+// ============================================================================
+
+export async function createAttendanceRequest(payload = {}) {
+  return apiRequest('/api/attendance-requests', 'POST', payload);
+}
+
+export async function fetchMyAttendanceRequests() {
+  return apiRequest('/api/attendance-requests/mine', 'GET');
+}
+
+export async function fetchPendingAttendanceRequests(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set('status', String(params.status));
+  if (params.date) qs.set('date', String(params.date));
+  const query = qs.toString();
+  return apiRequest(`/api/attendance-requests/pending${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function approveAttendanceRequest(id, payload = {}) {
+  return apiRequest(`/api/attendance-requests/${encodeURIComponent(id)}/approve`, 'POST', payload);
+}
+
+export async function rejectAttendanceRequest(id, payload = {}) {
+  return apiRequest(`/api/attendance-requests/${encodeURIComponent(id)}/reject`, 'POST', payload);
+}
+
+export async function cancelAttendanceRequest(id) {
+  return apiRequest(`/api/attendance-requests/${encodeURIComponent(id)}/cancel`, 'POST', {});
+}
+
+export async function sweepAutoCheckout(payload = {}) {
+  return apiRequest('/api/attendance/sweep-auto-checkout', 'POST', payload);
+}
+
+export async function fetchHrAttendanceSummary(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.from) qs.set('from', String(params.from));
+  if (params.to) qs.set('to', String(params.to));
+  if (params.department) qs.set('department', String(params.department));
+  if (params.shift_mode) qs.set('shift_mode', String(params.shift_mode));
+  if (params.branch_id) qs.set('branch_id', String(params.branch_id));
+  const query = qs.toString();
+  return apiRequest(`/api/hr/attendance-summary${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function resolveHrShiftReview(shiftId, payload = {}) {
+  return apiRequest(`/api/hr/shifts/${encodeURIComponent(shiftId)}/resolve-review`, 'POST', payload);
+}
+
+export async function fetchAttendancePolicy(branchId = 'main') {
+  const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+  return apiRequest(`/api/hr/policy${qs}`, 'GET');
+}
+
+export async function updateAttendancePolicy(payload = {}) {
+  return apiRequest('/api/hr/policy', 'PUT', payload);
+}
+
+export async function fetchBranches() {
+  return apiRequest('/api/hr/branches', 'GET');
+}
+
+export async function updateBranch(branchId, payload = {}) {
+  return apiRequest(`/api/hr/branches/${encodeURIComponent(branchId)}`, 'PUT', payload);
+}
+
+export async function fetchMonthlyPayroll(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.month) qs.set('month', String(params.month));
+  if (params.branch_id) qs.set('branch_id', String(params.branch_id));
+  const query = qs.toString();
+  return apiRequest(`/api/payroll/monthly${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function updatePayrollEmployeeRate(employeeId, payload = {}) {
+  return apiRequest(`/api/payroll/employee-rate/${encodeURIComponent(employeeId)}`, 'PUT', payload);
+}
+
+export async function createPayrollAdjustment(payload = {}) {
+  return apiRequest('/api/payroll/adjustments', 'POST', payload);
+}
+
+export async function deletePayrollAdjustment(id) {
+  return apiRequest(`/api/payroll/adjustments/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export async function fetchProfileCalendar(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.month) qs.set('month', String(params.month));
+  if (params.employee_id) qs.set('employee_id', String(params.employee_id));
+  const query = qs.toString();
+  return apiRequest(`/api/profile/calendar${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function fetchRbacOverview() {
+  return apiRequest('/api/rbac/overview', 'GET');
+}
+
+export async function createCustomRole(payload = {}) {
+  return apiRequest('/api/rbac/roles', 'POST', payload);
+}
+
+export async function updateCustomRole(roleId, payload = {}) {
+  return apiRequest(`/api/rbac/roles/${encodeURIComponent(roleId)}`, 'PUT', payload);
+}
+
+export async function deleteCustomRole(roleId) {
+  return apiRequest(`/api/rbac/roles/${encodeURIComponent(roleId)}`, 'DELETE');
+}
+
+export async function fetchOdooConfig(branchId = 'main') {
+  const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+  return apiRequest(`/api/odoo/config${qs}`, 'GET');
+}
+
+export async function fetchOdooLogs(branchId = 'main', limit = 30) {
+  const qs = new URLSearchParams();
+  if (branchId) qs.set('branch_id', String(branchId));
+  if (limit) qs.set('limit', String(limit));
+  return apiRequest(`/api/odoo/logs?${qs.toString()}`, 'GET');
+}
+
+export async function updateOdooConfig(payload = {}) {
+  return apiRequest('/api/odoo/config', 'PUT', payload);
+}
+
+export async function testOdooConnection(payload = {}) {
+  return apiRequest('/api/odoo/test-connection', 'POST', payload);
+}
+
+export async function syncOdooEmployees(payload = {}) {
+  return apiRequest('/api/odoo/sync-employees', 'POST', payload);
+}
+
+export async function syncOdooAttendance(payload = {}) {
+  return apiRequest('/api/odoo/sync-attendance', 'POST', payload);
 }

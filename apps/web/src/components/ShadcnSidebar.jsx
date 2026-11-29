@@ -2,8 +2,7 @@ import React from 'react';
 import {
   buildNavTabs,
   getRoleCapabilities,
-  getRoleShortLabel,
-  ROLE_ARABIC_FULL,
+  getRoleFullLabel,
 } from '../lib/navigation.js';
 import { useTheme } from '../lib/themeContext.jsx';
 import { THEMES_REGISTRY } from '../lib/themeRegistry.js';
@@ -65,12 +64,17 @@ function SidebarNavButton({
           ? 'w-10 h-10 mx-auto justify-center px-0'
           : 'w-full min-h-[38px] px-2.5 py-1.5 justify-start gap-2.5',
         active
-          ? 'bg-sidebar-accent text-ink font-semibold'
-          : 'text-ink-muted hover:bg-sidebar-accent/70 hover:text-ink font-medium'
+          ? 'bg-primary-container text-on-primary-container font-semibold'
+          : 'text-ink-muted hover:bg-surface-2 hover:text-ink font-medium'
       )}
     >
       <span className="relative inline-flex items-center justify-center shrink-0">
-        <Icon name={icon} size={18} filled={active} />
+        <Icon
+          name={icon}
+          size={18}
+          filled={active}
+          className={active ? 'text-primary' : ''}
+        />
         {collapsed && showCollapsedBadge && badgeCount > 0 && (
           <span
             className={cn(
@@ -118,15 +122,17 @@ function SidebarNavButton({
 }
 
 /**
- * Collapsible RTL Shadcn Dashboard-01 Desktop Sidebar (`md+` only).
- * Rendered exclusively when `architecture.shell.sidebarLayout === 'shadcn-collapsible-rail'`.
+ * Collapsible RTL Crisp Light Desktop Sidebar (`md+` only).
+ * Rendered when `architecture.shell.sidebarLayout === 'shadcn-collapsible-rail'`.
  */
 export default function ShadcnSidebar({
   collapsed = false,
   storeName,
   branchName,
+  logoUrl = '',
   authUser,
   permissions = [],
+  customRoles = [],
   activeTab,
   onSelectTab,
   summary,
@@ -153,7 +159,7 @@ export default function ShadcnSidebar({
 
   const displayName = authUser?.display_name || authUser?.name || 'المستخدم';
   const roleLabel =
-    authUser?.role_label || ROLE_ARABIC_FULL[role] || getRoleShortLabel(role);
+    authUser?.role_label || getRoleFullLabel(role, customRoles) || role;
   const resolvedStoreName = storeName || 'زايد مارت';
 
   function handleOpenSettings(section = 'profile') {
@@ -168,21 +174,29 @@ export default function ShadcnSidebar({
     <aside
       aria-label="التنقل الرئيسي"
       className={cn(
-        'hidden md:flex flex-col shrink-0 sticky top-0 h-[100dvh] z-30 border-e border-sidebar-border bg-sidebar text-sidebar-foreground transition-[width] duration-200 ease-[var(--g-ease-out)]',
+        'hidden md:flex flex-col shrink-0 sticky top-0 h-[100dvh] z-30 border-e border-line bg-surface text-ink transition-[width] duration-200 ease-[var(--g-ease-out)]',
         collapsed ? 'w-16' : 'w-64'
       )}
     >
-      {/* Brand Header (aligned to h-14 TopBar height) */}
+      {/* Brand Header */}
       <div
         className={cn(
-          'h-14 shrink-0 border-b border-sidebar-border flex items-center',
+          'h-14 shrink-0 border-b border-line flex items-center',
           collapsed ? 'justify-center px-2' : 'px-3.5 gap-2.5'
         )}
       >
-        <BrandLogo alt={resolvedStoreName} size="sm" />
+        {logoUrl ? (
+          <img
+            src={logoUrl}
+            alt={resolvedStoreName}
+            className="w-8 h-8 rounded-lg object-cover border border-line shrink-0"
+          />
+        ) : (
+          <BrandLogo alt={resolvedStoreName} size="sm" />
+        )}
         {!collapsed && (
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-semibold text-ink truncate leading-tight">
+            <div className="text-sm font-bold text-[var(--g-brand-deep)] truncate leading-tight">
               {resolvedStoreName}
             </div>
             {branchName ? (
@@ -275,7 +289,7 @@ export default function ShadcnSidebar({
             />
           )}
 
-          {caps.isAdminLevel && (
+          {caps.canKiosk && (
             <SidebarNavButton
               icon="touch_app"
               label="وضع الكشك"
@@ -298,7 +312,7 @@ export default function ShadcnSidebar({
       </nav>
 
       {/* Footer User Menu */}
-      <div className="shrink-0 border-t border-sidebar-border p-2">
+      <div className="shrink-0 border-t border-line p-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -306,7 +320,7 @@ export default function ShadcnSidebar({
               title={collapsed ? `${displayName} · ${roleLabel}` : undefined}
               aria-label={`الحساب: ${displayName}`}
               className={cn(
-                'flex items-center rounded-[var(--g-radius-md)] hover:bg-sidebar-accent transition-[background-color,transform] duration-150 ease-[var(--g-ease-out)] active:scale-[0.985] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--g-ring-focus)]',
+                'flex items-center rounded-[var(--g-radius-md)] hover:bg-surface-2 transition-[background-color,transform] duration-150 ease-[var(--g-ease-out)] active:scale-[0.985] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--g-ring-focus)]',
                 collapsed
                   ? 'w-11 h-11 mx-auto justify-center p-0'
                   : 'w-full min-h-[48px] px-2 py-1.5 gap-2.5 text-start'
@@ -358,6 +372,15 @@ export default function ShadcnSidebar({
 
             <DropdownMenuSeparator />
 
+            <DropdownMenuItem
+              onSelect={() =>
+                onSelectTab ? onSelectTab('profile') : onOpenProfileModal?.()
+              }
+            >
+              <Icon name="account_circle" size={16} className="text-primary" />
+              <span>حسابي وسجلي</span>
+            </DropdownMenuItem>
+
             <DropdownMenuItem onSelect={() => handleOpenSettings('profile')}>
               <Icon name="settings" size={16} className="text-ink-muted" />
               <span>الإعدادات والمظهر</span>
@@ -365,7 +388,7 @@ export default function ShadcnSidebar({
 
             <DropdownMenuItem onSelect={() => onOpenProfileModal?.()}>
               <Icon name="qr_code_2" size={16} className="text-ink-muted" />
-              <span>بطاقة QR وسجلي</span>
+              <span>بطاقة QR السريعة</span>
             </DropdownMenuItem>
 
             <DropdownMenuItem onSelect={() => toggleDarkMode()}>
@@ -408,7 +431,7 @@ export default function ShadcnSidebar({
                         </span>
                       </span>
                       {isCurrent && (
-                        <Icon name="check" size={14} className="text-ink shrink-0" />
+                        <Icon name="check" size={14} className="text-primary shrink-0" />
                       )}
                     </DropdownMenuItem>
                   );
