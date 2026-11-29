@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import AmbientBackdrop from './components/AmbientBackdrop.jsx';
 import AppShell from './components/AppShell.jsx';
@@ -8,13 +8,6 @@ import BottomNav from './components/BottomNav.jsx';
 import SmartAlertsAndHandoverBar from './components/SmartAlertsAndHandoverBar.jsx';
 import QrQuickModal from './components/QrQuickModal.jsx';
 import AttendanceView from './components/AttendanceView.jsx';
-import TrucksView from './components/TrucksView.jsx';
-import ShortagesView from './components/ShortagesView.jsx';
-import ScheduleView from './components/ScheduleView.jsx';
-import CctvNotesView from './components/CctvNotesView.jsx';
-import TeamChatView from './components/TeamChatView.jsx';
-import AdminDashboard from './components/AdminDashboard.jsx';
-import SettingsView from './components/SettingsView.jsx';
 import KioskLockView from './components/KioskLockView.jsx';
 import AuthLoginScreen from './components/AuthLoginScreen.jsx';
 import ProfileModal from './components/ProfileModal.jsx';
@@ -36,6 +29,7 @@ import {
   flushOfflineQueue,
   getOfflineQueue,
   getCachedAuthSession,
+  saveAuthSession,
   setAuthSession,
   onAuthInvalidated,
   logoutSession,
@@ -52,6 +46,18 @@ import { subscribeGlobalStoreSync } from './lib/supabaseRealtime.js';
 import { useTheme } from './lib/themeContext.jsx';
 import { emitWalkieSseEvent, useWalkieTalkie } from './lib/useWalkieTalkie.js';
 
+const HrAttendanceView = lazy(() => import('./components/HrAttendanceView.jsx'));
+const AccountantPayrollView = lazy(() => import('./components/AccountantPayrollView.jsx'));
+const MyProfileView = lazy(() => import('./components/MyProfileView.jsx'));
+const MyAttendanceView = lazy(() => import('./components/MyAttendanceView.jsx'));
+const AdminDashboard = lazy(() => import('./components/AdminDashboard.jsx'));
+const SettingsView = lazy(() => import('./components/SettingsView.jsx'));
+const ScheduleView = lazy(() => import('./components/ScheduleView.jsx'));
+const TrucksView = lazy(() => import('./components/TrucksView.jsx'));
+const ShortagesView = lazy(() => import('./components/ShortagesView.jsx'));
+const CctvNotesView = lazy(() => import('./components/CctvNotesView.jsx'));
+const TeamChatView = lazy(() => import('./components/TeamChatView.jsx'));
+
 function getTodayLocalKey() {
   const d = new Date();
   return [
@@ -62,13 +68,17 @@ function getTodayLocalKey() {
 }
 
 const VALID_URL_TABS = [
+  'my_attendance',
   'attendance',
+  'hr',
+  'payroll',
   'shortages',
   'schedule',
   'trucks',
   'notes',
   'chat',
   'dashboard',
+  'profile',
   'settings',
 ];
 
@@ -87,6 +97,8 @@ export default function App() {
     liteMode,
     setLiteMode,
     setKioskLocked,
+    setBrandPrimaryColor,
+    resetBrandPrimaryColor,
     voiceConfirm: voiceConfirmEnabled,
     setVoiceConfirm: setVoiceConfirmEnabled,
     applyServerPrefs,
@@ -143,22 +155,33 @@ export default function App() {
   const [qrModalTab, setQrModalTab] = useState(null);
   const [showHandoverModal, setShowHandoverModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [inspectProfileEmpId, setInspectProfileEmpId] = useState(null);
   const [personLogTarget, setPersonLogTarget] = useState(null);
   const [dashboardSubTab, setDashboardSubTab] = useState(null);
   const [attendanceFilterRequest, setAttendanceFilterRequest] = useState(null);
   const latestRealtimeMetaRef = useRef({
     role: '',
+    userId: '',
     myEmployeeId: '',
     canSchedule: false,
     canManageSchedule: false,
+    canApproveRequests: false,
   });
   const seenSwapNotifRef = useRef(new Map());
+  const seenReqNotifRef = useRef(new Map());
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => {
       setToast((curr) => (curr?.message === message ? null : curr));
     }, 3400);
+  }, []);
+
+  const handleSelectTab = useCallback((nextTab) => {
+    if (nextTab === 'profile') {
+      setInspectProfileEmpId(null);
+    }
+    setActiveTab(nextTab);
   }, []);
 
   const handleOpenSettings = useCallback((section = 'profile') => {
@@ -368,6 +391,62 @@ export default function App() {
             // ignore
           }
         });
+        es.addEventListener('attendance_request_created', (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            const meta = latestRealtimeMetaRef.current;
+            if (meta.role === 'kiosk') return;
+            window.dispatchEvent(
+              new CustomEvent('zayed:attendance-requests-updated', { detail: payload })
+            );
+            loadData();
+            if (
+              meta.canApproveRequests ||
+              meta.role === 'security' ||
+              meta.role === 'cctv'
+            ) {
+              const dedupeKey = payload?.requestId ? `req_new:${payload.requestId}` : '';
+              const nowMs = Date.now();
+              const lastSeen = dedupeKey ? seenReqNotifRef.current.get(dedupeKey) || 0 : 0;
+              if (!dedupeKey || nowMs - lastSeen > 4000) {
+                if (dedupeKey) seenReqNotifRef.current.set(dedupeKey, nowMs);
+                playSuccessChime('alert');
+                showToast(payload?.message || 'طلب حضور جديد بانتظار المراجعة');
+              }
+            }
+          } catch {
+            loadData();
+          }
+        });
+        es.addEventListener('attendance_request_resolved', (ev) => {
+          try {
+            const payload = JSON.parse(ev.data || '{}');
+            const meta = latestRealtimeMetaRef.current;
+            if (meta.role === 'kiosk') return;
+            window.dispatchEvent(
+              new CustomEvent('zayed:attendance-requests-updated', { detail: payload })
+            );
+            loadData();
+            const reqObj = payload?.request || {};
+            const isMine =
+              (meta.myEmployeeId && reqObj.employee_id === meta.myEmployeeId) ||
+              (meta.userId && reqObj.requester_user_id === meta.userId);
+            if (isMine && payload?.action !== 'cancelled') {
+              const dedupeKey = payload?.requestId
+                ? `req_res:${payload.requestId}:${payload.status || payload.action || ''}`
+                : '';
+              const nowMs = Date.now();
+              const lastSeen = dedupeKey ? seenReqNotifRef.current.get(dedupeKey) || 0 : 0;
+              if (!dedupeKey || nowMs - lastSeen > 4000) {
+                if (dedupeKey) seenReqNotifRef.current.set(dedupeKey, nowMs);
+                playSuccessChime(payload?.status === 'approved' ? 'in' : 'out');
+                showToast(payload?.message || 'تم تحديث حالة طلب الحضور');
+              }
+            }
+          } catch {
+            loadData();
+          }
+        });
         es.addEventListener('walkie_tx', (ev) => {
           try {
             emitWalkieSseEvent('walkie_tx', JSON.parse(ev.data));
@@ -411,6 +490,30 @@ export default function App() {
     // Global Multi-Network Cloud Realtime Sync (< 100ms across 4G/5G/Wi-Fi anywhere)
     let cloudSyncDebounce = null;
     const unsubscribeGlobalCloudSync = subscribeGlobalStoreSync((payload) => {
+      if (
+        payload?.reason === 'attendance_request_created' ||
+        payload?.reason === 'attendance_request_resolved'
+      ) {
+        const meta = latestRealtimeMetaRef.current;
+        if (meta.role !== 'kiosk') {
+          window.dispatchEvent(
+            new CustomEvent('zayed:attendance-requests-updated', { detail: payload || {} })
+          );
+          if (
+            payload?.reason === 'attendance_request_created' &&
+            (meta.canApproveRequests || meta.role === 'security' || meta.role === 'cctv')
+          ) {
+            const dedupeKey = payload?.requestId ? `req_new:${payload.requestId}` : '';
+            const nowMs = Date.now();
+            const lastSeen = dedupeKey ? seenReqNotifRef.current.get(dedupeKey) || 0 : 0;
+            if (!dedupeKey || nowMs - lastSeen > 4000) {
+              if (dedupeKey) seenReqNotifRef.current.set(dedupeKey, nowMs);
+              playSuccessChime('alert');
+              showToast(payload?.message || 'طلب حضور جديد بانتظار المراجعة');
+            }
+          }
+        }
+      }
       if (
         payload?.reason === 'day_off_swap' ||
         payload?.reason === 'day_off_schedule' ||
@@ -546,11 +649,23 @@ export default function App() {
     onToast: showToast,
   });
 
-  // Enforce bright Daylight Classic theme when locked to Worker Kiosk (unmounts AmbientBackdrop cleanly)
+  // Enforce bright Daylight Fresh theme when locked to Worker Kiosk (unmounts AmbientBackdrop cleanly)
   useEffect(() => {
     setKioskLocked(role === 'kiosk');
     return () => setKioskLocked(false);
   }, [role, setKioskLocked]);
+
+  // Dynamically apply White-Label branch primary color (--g-primary & --g-primary-solid) when customized
+  const branchBrandColor = data?.activeBranch?.brand_primary_color || '';
+  useEffect(() => {
+    if (!data?.activeBranch) return;
+    const clean = String(branchBrandColor || '').trim();
+    if (clean && clean.toUpperCase() !== '#22A05B') {
+      setBrandPrimaryColor(clean);
+    } else {
+      resetBrandPrimaryColor();
+    }
+  }, [data?.activeBranch, branchBrandColor, setBrandPrimaryColor, resetBrandPrimaryColor]);
 
   // Keyboard toggle (Ctrl+B / Cmd+B) for Shadcn collapsible sidebar
   useEffect(() => {
@@ -672,11 +787,22 @@ export default function App() {
     showToast,
   ]);
 
+  const canSelfRequest = hasPermission(permissions, role, 'attendance:self_request');
+  const canApproveRequests = hasPermission(permissions, role, 'attendance:requests_approve');
+  const canHrReview = hasPermission(permissions, role, 'attendance:hr_review');
+  const canPayrollRead = hasPermission(permissions, role, 'payroll:read');
+  const canKiosk = hasAnyPermission(permissions, role, [
+    'attendance:kiosk',
+    'users:manage',
+    'settings:manage',
+    'staff:manage',
+  ]);
   const canAttendance = hasAnyPermission(permissions, role, [
     'attendance:self',
     'attendance:read',
     'attendance:write',
     'attendance:kiosk',
+    'attendance:requests_approve',
   ]);
   const canShortages = hasAnyPermission(permissions, role, [
     'shortages:read',
@@ -706,9 +832,12 @@ export default function App() {
     'backup:manage',
   ]);
   const canSettings = Boolean(role && role !== 'kiosk');
+  const canProfile = Boolean(role && role !== 'kiosk') &&
+    (hasPermission(permissions, role, 'profile:view') || canSettings);
 
   latestRealtimeMetaRef.current = {
     role,
+    userId: authUser?.id || '',
     myEmployeeId:
       data?.dayOffSchedule?.myEmployeeId ||
       data?.myProfile?.employee_id ||
@@ -716,19 +845,24 @@ export default function App() {
       '',
     canSchedule,
     canManageSchedule,
+    canApproveRequests,
   };
 
   // Strict RBAC tab guard: never allow any role to view an unpermitted tab
   useEffect(() => {
     if (!authSession?.token || role === 'kiosk') return;
     const tabAllowed =
+      (activeTab === 'my_attendance' && canSelfRequest) ||
       (activeTab === 'attendance' && canAttendance) ||
+      (activeTab === 'hr' && canHrReview) ||
+      (activeTab === 'payroll' && canPayrollRead) ||
       (activeTab === 'shortages' && canShortages) ||
       (activeTab === 'schedule' && canSchedule) ||
       (activeTab === 'trucks' && canTrucks) ||
       (activeTab === 'notes' && canNotes) ||
       (activeTab === 'chat' && canChat) ||
       (activeTab === 'dashboard' && canDashboard) ||
+      (activeTab === 'profile' && canProfile) ||
       (activeTab === 'settings' && canSettings);
 
     if (!tabAllowed) {
@@ -739,13 +873,17 @@ export default function App() {
     role,
     permissions,
     activeTab,
+    canSelfRequest,
     canAttendance,
+    canHrReview,
+    canPayrollRead,
     canShortages,
     canSchedule,
     canTrucks,
     canNotes,
     canChat,
     canDashboard,
+    canProfile,
     canSettings,
   ]);
 
@@ -825,11 +963,28 @@ export default function App() {
     return (
       <>
         <KioskLockView
-          storeName={data?.settings?.store_name || 'زايد مارت'}
+          storeName={data?.activeBranch?.name || data?.settings?.store_name || 'زايد مارت'}
           employees={data?.employees || []}
           onOpenQrModal={(tab) => setQrModalTab(tab || 'scan')}
           onRefresh={loadData}
           onExitKiosk={handleLogout}
+          onUnlockToUser={(session) => {
+            if (!session?.token || !session?.user) return;
+            saveAuthSession(session);
+            setAuthSessionState({
+              token: session.token,
+              user: session.user,
+              permissions: session.permissions || [],
+            });
+            if (session.user?.preferences) {
+              hydratedPrefsUserRef.current = session.user.id || '';
+              applyServerPrefs(session.user.preferences);
+            }
+            setActiveTab(
+              getPreferredAllowedTab(session.user?.role || '', session.permissions || [])
+            );
+            showToast(`مرحباً ${session.user?.display_name || ''}`);
+          }}
         />
         <QrQuickModal
           open={Boolean(qrModalTab)}
@@ -907,12 +1062,14 @@ export default function App() {
         hasShadcnSidebar ? (
           <ShadcnSidebar
             collapsed={sidebarCollapsed}
-            storeName={data?.settings?.store_name}
+            storeName={data?.activeBranch?.name || data?.settings?.store_name}
             branchName={data?.settings?.branch_name}
+            logoUrl={data?.activeBranch?.logo_url || ''}
             authUser={authUser}
             permissions={permissions}
+            customRoles={data?.customRoles || []}
             activeTab={activeTab}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectTab}
             summary={data?.summary}
             onOpenQrModal={() => setQrModalTab('code')}
             onOpenHandoverModal={() => setShowHandoverModal(true)}
@@ -928,14 +1085,16 @@ export default function App() {
       }
       header={
         <TopBar
-          storeName={data?.settings?.store_name}
+          storeName={data?.activeBranch?.name || data?.settings?.store_name}
           branchName={data?.settings?.branch_name}
+          logoUrl={data?.activeBranch?.logo_url || ''}
           authUser={authUser}
           permissions={permissions}
+          customRoles={data?.customRoles || []}
           onLockToKiosk={handleLockToKiosk}
           onLogout={handleLogout}
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={handleSelectTab}
           summary={data?.summary}
           connectionMode={resolvedConnMode}
           offlineQueueCount={offlineQueueCount}
@@ -975,7 +1134,7 @@ export default function App() {
           {/* Mobile Adaptive Bottom Dock */}
           <BottomNav
             activeTab={activeTab}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectTab}
             onOpenSettings={handleOpenSettings}
             authUser={authUser}
             permissions={permissions}
@@ -986,8 +1145,10 @@ export default function App() {
             canUseWalkie={walkie.canUseWalkie}
           />
 
-          {/* Context-Aware Single Mobile FAB (hidden on Dashboard, Settings & Chat) */}
-          {activeTab !== 'settings' && activeTab !== 'dashboard' && (
+          {/* Context-Aware Single Mobile FAB (hidden on Dashboard, HR, Payroll, Profile, MyAttendance, Settings & Chat) */}
+          {!['settings', 'dashboard', 'hr', 'payroll', 'profile', 'my_attendance'].includes(
+            activeTab
+          ) && (
             <SmartFab
               activeTab={activeTab}
               hasBottomNav={hasBottomNav}
@@ -1121,7 +1282,9 @@ export default function App() {
     >
       <SmartAlertsAndHandoverBar
         data={data}
-        showBanners={activeTab !== 'dashboard' && activeTab !== 'settings'}
+        showBanners={
+          !['dashboard', 'settings', 'hr', 'payroll', 'profile'].includes(activeTab)
+        }
         canAttendance={canAttendance}
         canTrucks={canTrucks}
         canHandover={canHandover}
@@ -1135,11 +1298,24 @@ export default function App() {
         onToast={showToast}
       />
 
+      <Suspense fallback={<SkeletonList count={4} />}>
+        {activeTab === 'my_attendance' && canSelfRequest && (
+          <MyAttendanceView
+            authUser={authUser}
+            myProfile={data?.myProfile}
+            employees={data?.employees || []}
+            attendanceLogs={data?.attendanceLogs || []}
+            maxBreakMinutes={data?.settings?.max_break_minutes || 30}
+            onRefresh={loadData}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === 'attendance' && canAttendance && (
           <AttendanceView
             employees={data?.employees || []}
             attendanceLogs={data?.attendanceLogs || []}
-            storeName={data?.settings?.store_name || 'زايد مارت'}
+            storeName={data?.activeBranch?.name || data?.settings?.store_name || 'زايد مارت'}
             branchName={data?.settings?.branch_name || ''}
             dateKey={data?.dateKey || selectedDate}
             maxBreakMinutes={data?.settings?.max_break_minutes || 30}
@@ -1155,6 +1331,10 @@ export default function App() {
             canExport={canExportReports || canWriteAttendance || canVerify}
             canManageStaff={canManageStaff}
             canManageRecords={canManageRecords}
+            canLockToKiosk={canKiosk}
+            canApproveRequests={canApproveRequests}
+            onLockToKiosk={handleLockToKiosk}
+            onOpenMyProfile={() => handleSelectTab('profile')}
             onJumpToRealData={handleJumpToRealData}
             voiceConfirmEnabled={voiceConfirmEnabled}
             onOpenQrModal={(tab) => setQrModalTab(tab || 'code')}
@@ -1165,12 +1345,37 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'hr' && canHrReview && (
+          <HrAttendanceView
+            data={data}
+            authUser={authUser}
+            permissions={permissions}
+            onInspectEmployee={(empId) => {
+              setInspectProfileEmpId(empId);
+              setActiveTab('profile');
+            }}
+            onOpenPersonLog={(id, name) => setPersonLogTarget({ id, name })}
+            onRefresh={loadData}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'payroll' && canPayrollRead && (
+          <AccountantPayrollView
+            data={data}
+            authUser={authUser}
+            permissions={permissions}
+            onRefresh={loadData}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === 'shortages' && canShortages && (
           <ShortagesView
             shortages={data?.shortages || []}
             productCatalog={data?.productCatalog || []}
             suppliers={data?.suppliers || []}
-            storeName={data?.settings?.store_name || 'زايد مارت'}
+            storeName={data?.activeBranch?.name || data?.settings?.store_name || 'زايد مارت'}
             dateKey={data?.dateKey || selectedDate}
             voiceEnabled={voiceConfirmEnabled}
             canWrite={canWriteShortages}
@@ -1189,7 +1394,7 @@ export default function App() {
             authUser={authUser}
             permissions={permissions}
             bootstrapData={data}
-            storeName={data?.settings?.store_name || 'زايد مارت'}
+            storeName={data?.activeBranch?.name || data?.settings?.store_name || 'زايد مارت'}
             canManage={canManageSchedule}
             canSwap={canSwapSchedule}
             canExport={canExportReports || canManageSchedule}
@@ -1257,7 +1462,7 @@ export default function App() {
             onClearRequestedSubTab={() => setDashboardSubTab(null)}
             voiceConfirmEnabled={voiceConfirmEnabled}
             onToggleVoiceConfirm={() => setVoiceConfirmEnabled((v) => !v)}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectTab}
             onSmartJumpTab={handleSmartJumpTab}
             onOpenSettings={handleOpenSettings}
             onOpenHandoverModal={() => setShowHandoverModal(true)}
@@ -1267,6 +1472,18 @@ export default function App() {
             onRefresh={loadData}
             onToast={showToast}
             onPreviewImage={(url, title) => setPreviewModal({ url, title })}
+          />
+        )}
+
+        {activeTab === 'profile' && canProfile && (
+          <MyProfileView
+            authUser={authUser}
+            myProfile={data?.myProfile}
+            inspectEmployeeId={inspectProfileEmpId}
+            onClearInspect={() => setInspectProfileEmpId(null)}
+            onUserUpdated={handleUserUpdated}
+            onRefresh={loadData}
+            onToast={showToast}
           />
         )}
 
@@ -1293,7 +1510,8 @@ export default function App() {
             onRefresh={loadData}
             onToast={showToast}
           />
-      )}
+        )}
+      </Suspense>
     </AppShell>
   );
 }

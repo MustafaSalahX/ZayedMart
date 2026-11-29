@@ -2,18 +2,22 @@ import { hasAnyPermission, hasPermission } from './api.js';
 
 /**
  * Shared Navigation & Role Metadata — Single Source of Truth across
- * App.jsx, TopBar.jsx, BottomNav.jsx, AdminDashboard.jsx, SettingsView.jsx, and TeamChatView.jsx.
- * V2: Concise 1-word Arabic navigation labels for clean single-row headers & minimal docks.
+ * App.jsx, TopBar.jsx, BottomNav.jsx, ShadcnSidebar.jsx, AdminDashboard.jsx, SettingsView.jsx, and TeamChatView.jsx.
+ * V5: Includes HR, Accountant, Custom Roles, Self-Request My Attendance, Profile Hub, and 1-tap Kiosk capabilities.
  */
 
 export const TAB_DEFAULT_ORDER = [
   'dashboard',
+  'my_attendance',
   'attendance',
+  'hr',
+  'payroll',
   'shortages',
   'schedule',
   'trucks',
   'notes',
   'chat',
+  'profile',
   'settings',
 ];
 
@@ -21,6 +25,8 @@ export const ROLE_ARABIC_SHORT = Object.freeze({
   owner: 'الأدمن',
   manager: 'المدير',
   supervisor: 'المشرف',
+  hr: 'الـ HR',
+  accountant: 'المحاسب',
   cashier: 'الكاشير',
   cctv: 'الكاميرات',
   security: 'الأمن',
@@ -34,6 +40,8 @@ export const ROLE_ARABIC_FULL = Object.freeze({
   owner: 'المالك',
   manager: 'مدير الفرع',
   supervisor: 'مشرف الصالة',
+  hr: 'الموارد البشرية',
+  accountant: 'المحاسب',
   cashier: 'الكاشير',
   cctv: 'مراقب الكاميرات',
   security: 'الأمن والاستلام',
@@ -47,6 +55,8 @@ export const ROLE_ICONS = Object.freeze({
   owner: 'shield_person',
   manager: 'workspace_premium',
   supervisor: 'manage_accounts',
+  hr: 'badge',
+  accountant: 'account_balance_wallet',
   cashier: 'point_of_sale',
   cctv: 'videocam',
   security: 'local_police',
@@ -60,6 +70,8 @@ export const ROLE_DEFAULT_COLORS = Object.freeze({
   owner: '#7627BB',
   manager: '#9334E6',
   supervisor: '#0B57D0',
+  hr: '#0F766E',
+  accountant: '#1D4ED8',
   cashier: '#D93025',
   cctv: '#185ABC',
   security: '#146C2E',
@@ -69,20 +81,65 @@ export const ROLE_DEFAULT_COLORS = Object.freeze({
   kiosk: '#4E5661',
 });
 
-export function getRoleIcon(role) {
-  return ROLE_ICONS[role] || 'person';
+function findCustomRole(role, customRoles) {
+  if (!role || !customRoles) return null;
+  if (Array.isArray(customRoles)) {
+    return customRoles.find((r) => r && r.id === role) || null;
+  }
+  if (typeof customRoles === 'object' && customRoles[role]) {
+    return customRoles[role];
+  }
+  return null;
 }
 
-export function getRoleShortLabel(role) {
-  return ROLE_ARABIC_SHORT[role] || 'مستخدم';
+export function getRoleIcon(role, customRoles = null) {
+  if (ROLE_ICONS[role]) return ROLE_ICONS[role];
+  const custom = findCustomRole(role, customRoles);
+  return custom?.icon || 'person';
+}
+
+export function getRoleShortLabel(role, customRoles = null) {
+  if (ROLE_ARABIC_SHORT[role]) return ROLE_ARABIC_SHORT[role];
+  const custom = findCustomRole(role, customRoles);
+  return custom?.short_label || custom?.shortLabel || custom?.label || 'مستخدم';
+}
+
+export function getRoleFullLabel(role, customRoles = null) {
+  if (ROLE_ARABIC_FULL[role]) return ROLE_ARABIC_FULL[role];
+  const custom = findCustomRole(role, customRoles);
+  return custom?.label || custom?.short_label || custom?.shortLabel || getRoleShortLabel(role);
+}
+
+export function getRoleColor(role, customRoles = null) {
+  if (ROLE_DEFAULT_COLORS[role]) return ROLE_DEFAULT_COLORS[role];
+  const custom = findCustomRole(role, customRoles);
+  return custom?.color || '#22A05B';
 }
 
 export function getRoleCapabilities(permissions = [], role = '') {
+  const canSelfRequest = hasPermission(permissions, role, 'attendance:self_request');
+  const canApproveRequests = hasPermission(permissions, role, 'attendance:requests_approve');
+  const canHrReview = hasPermission(permissions, role, 'attendance:hr_review');
+  const canPayrollRead = hasPermission(permissions, role, 'payroll:read');
+  const canPayrollManage = hasPermission(permissions, role, 'payroll:manage');
+  const canPayrollExport = hasPermission(permissions, role, 'payroll:export');
+  const canKiosk = hasAnyPermission(permissions, role, [
+    'attendance:kiosk',
+    'users:manage',
+    'settings:manage',
+    'staff:manage',
+  ]);
+  const canManagePolicy = hasPermission(permissions, role, 'attendance:policy_manage');
+  const canProfileView =
+    Boolean(role && role !== 'kiosk') &&
+    (hasPermission(permissions, role, 'profile:view') || true);
+
   const canAttendance = hasAnyPermission(permissions, role, [
     'attendance:self',
     'attendance:read',
     'attendance:write',
     'attendance:kiosk',
+    'attendance:requests_approve',
   ]);
   const canVerify = hasPermission(permissions, role, 'attendance:verify');
   const canWriteAttendance = hasPermission(permissions, role, 'attendance:write');
@@ -131,6 +188,7 @@ export function getRoleCapabilities(permissions = [], role = '') {
   const canManageStaff = hasPermission(permissions, role, 'staff:manage');
   const canManageSuppliers = hasPermission(permissions, role, 'suppliers:manage');
   const canManageUsers = hasPermission(permissions, role, 'users:manage');
+  const canManageRoles = hasAnyPermission(permissions, role, ['users:manage', 'roles:manage']);
   const canManageSettings = hasPermission(permissions, role, 'settings:manage');
   const canManageBackup = hasPermission(permissions, role, 'backup:manage');
   const canExportReports = hasPermission(permissions, role, 'reports:export');
@@ -139,6 +197,15 @@ export function getRoleCapabilities(permissions = [], role = '') {
   const canSettings = Boolean(role && role !== 'kiosk');
 
   return {
+    canSelfRequest,
+    canApproveRequests,
+    canHrReview,
+    canPayrollRead,
+    canPayrollManage,
+    canPayrollExport,
+    canKiosk,
+    canManagePolicy,
+    canProfileView,
     canAttendance,
     canVerify,
     canWriteAttendance,
@@ -164,6 +231,7 @@ export function getRoleCapabilities(permissions = [], role = '') {
     canManageStaff,
     canManageSuppliers,
     canManageUsers,
+    canManageRoles,
     canManageSettings,
     canManageBackup,
     canExportReports,
@@ -174,7 +242,7 @@ export function getRoleCapabilities(permissions = [], role = '') {
 }
 
 /**
- * Builds the canonical permission-filtered tab list for TopBar, BottomNav, and App routing.
+ * Builds the canonical permission-filtered tab list for TopBar, BottomNav, ShadcnSidebar, and App routing.
  */
 export function buildNavTabs({
   role = '',
@@ -199,20 +267,70 @@ export function buildNavTabs({
     });
   }
 
+  if (caps.canSelfRequest && !caps.canWriteAttendance) {
+    tabs.push({
+      id: 'my_attendance',
+      label: 'حضوري',
+      shortLabel: 'حضوري',
+      fullLabel: 'حضوري وطلباتي',
+      icon: 'fingerprint',
+      count: 0,
+      alertCount: 0,
+      badge: 0,
+      badgeTone: 'bg-primary-solid text-on-primary',
+    });
+  }
+
   if (caps.canAttendance) {
-    const alertCount = caps.canVerify
-      ? (summary?.unverifiedAttendanceCount || 0) + (summary?.mismatchAttendanceCount || 0)
+    const pendingReqCount =
+      caps.canApproveRequests || caps.canHrReview
+        ? Number(summary?.pendingAttendanceRequestsCount || 0)
+        : 0;
+    const cctvAlertCount = caps.canVerify
+      ? Number(summary?.unverifiedAttendanceCount || 0) +
+        Number(summary?.mismatchAttendanceCount || 0)
       : 0;
+    const alertCount = pendingReqCount + cctvAlertCount;
+    const isGateRole = role === 'security' || role === 'cctv';
     tabs.push({
       id: 'attendance',
-      label: 'الحضور',
-      shortLabel: 'الحضور',
-      fullLabel: 'الحضور والانصراف',
-      icon: 'badge',
+      label: isGateRole ? 'البوابة' : 'الحضور',
+      shortLabel: isGateRole ? 'البوابة' : 'الحضور',
+      fullLabel: isGateRole ? 'البوابة والحضور' : 'الحضور والانصراف',
+      icon: isGateRole ? 'shield_person' : 'badge',
       count: (summary?.presentCount || 0) + (summary?.onBreakCount || 0),
       alertCount,
       badge: alertCount,
       badgeTone: 'bg-danger-solid text-on-danger',
+    });
+  }
+
+  if (caps.canHrReview) {
+    const pendingAutoClosed = Number(summary?.pendingAutoClosedCount || 0);
+    tabs.push({
+      id: 'hr',
+      label: 'الـ HR',
+      shortLabel: 'الـ HR',
+      fullLabel: 'شؤون الموظفين HR',
+      icon: 'fact_check',
+      count: 0,
+      alertCount: pendingAutoClosed,
+      badge: pendingAutoClosed,
+      badgeTone: 'bg-danger-solid text-on-danger',
+    });
+  }
+
+  if (caps.canPayrollRead) {
+    tabs.push({
+      id: 'payroll',
+      label: 'المحاسب',
+      shortLabel: 'المحاسب',
+      fullLabel: 'الرواتب والمالية',
+      icon: 'account_balance_wallet',
+      count: 0,
+      alertCount: 0,
+      badge: 0,
+      badgeTone: 'bg-primary-solid text-on-primary',
     });
   }
 
@@ -274,7 +392,10 @@ export function buildNavTabs({
       count: handoverOpen,
       alertCount: urgent,
       badge: urgent + handoverOpen,
-      badgeTone: urgent > 0 ? 'bg-danger-solid text-on-danger' : 'bg-primary-solid text-on-primary',
+      badgeTone:
+        urgent > 0
+          ? 'bg-danger-solid text-on-danger'
+          : 'bg-primary-solid text-on-primary',
     });
   }
 
@@ -290,6 +411,20 @@ export function buildNavTabs({
       alertCount: urgentChat,
       badge: urgentChat,
       badgeTone: 'bg-danger-solid text-on-danger',
+    });
+  }
+
+  if (caps.canSettings && caps.canProfileView) {
+    tabs.push({
+      id: 'profile',
+      label: 'حسابي',
+      shortLabel: 'حسابي',
+      fullLabel: 'حسابي وسجلي',
+      icon: 'account_circle',
+      count: 0,
+      alertCount: 0,
+      badge: 0,
+      badgeTone: 'bg-primary-solid text-on-primary',
     });
   }
 
@@ -312,14 +447,37 @@ export function buildNavTabs({
 
 export function getPreferredAllowedTab(role = '', permissions = []) {
   const caps = getRoleCapabilities(permissions, role);
-  if (role === 'owner' && caps.canDashboard) return 'dashboard';
-  if (role === 'hall' && caps.canShortages) return 'shortages';
+  if (role === 'hr' && caps.canHrReview) return 'hr';
+  if (role === 'accountant' && caps.canPayrollRead) return 'payroll';
+  if (
+    (role === 'owner' || role === 'manager' || role === 'supervisor') &&
+    caps.canDashboard
+  ) {
+    return 'dashboard';
+  }
+  if ((role === 'security' || role === 'cctv') && caps.canAttendance) {
+    return 'attendance';
+  }
+  if (
+    role === 'cashier' ||
+    role === 'hall' ||
+    role === 'warehouse' ||
+    role === 'delivery'
+  ) {
+    if (caps.canSelfRequest) return 'my_attendance';
+    if (caps.canShortages) return 'shortages';
+  }
+
+  if (caps.canDashboard) return 'dashboard';
+  if (caps.canHrReview) return 'hr';
+  if (caps.canPayrollRead) return 'payroll';
   if (caps.canAttendance) return 'attendance';
+  if (caps.canSelfRequest) return 'my_attendance';
   if (caps.canShortages) return 'shortages';
   if (caps.canSchedule) return 'schedule';
   if (caps.canTrucks) return 'trucks';
   if (caps.canNotes) return 'notes';
-  if (caps.canDashboard) return 'dashboard';
   if (caps.canChat) return 'chat';
+  if (caps.canProfileView) return 'profile';
   return 'settings';
 }

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Badge,
   BottomSheet,
   Button,
   ConfirmSheet,
@@ -18,11 +19,17 @@ import {
   formatShiftDurationArabicClient,
   postActionWithOfflineSupport,
 } from '../../lib/api.js';
-import { ROLE_ARABIC_SHORT, ROLE_DEFAULT_COLORS } from '../../lib/navigation.js';
+import {
+  getRoleColor,
+  getRoleShortLabel,
+  ROLE_DEFAULT_COLORS,
+} from '../../lib/navigation.js';
 
 export const DEPARTMENTS_LIST = [
   'المدير',
   'مشرفين',
+  'موارد بشرية',
+  'محاسبة',
   'مراقب كاميرات',
   'أمن',
   'نظافة',
@@ -38,6 +45,8 @@ export const EMPLOYEE_SYSTEM_ROLES = [
   { id: 'cashier', label: 'كاشير' },
   { id: 'manager', label: 'مدير الفرع' },
   { id: 'supervisor', label: 'مشرف الفرع' },
+  { id: 'hr', label: 'الموارد البشرية (HR)' },
+  { id: 'accountant', label: 'المحاسب' },
   { id: 'cctv', label: 'مراقب كاميرات' },
   { id: 'security', label: 'أمن وبوابة' },
   { id: 'hall', label: 'صالة ونواقص' },
@@ -47,23 +56,51 @@ export const EMPLOYEE_SYSTEM_ROLES = [
   { id: 'kiosk', label: 'كشك الحضور' },
 ];
 
-const SHIFT_PRESETS = [
-  { label: '8س صباحي', start: '08:00', end: '16:00' },
-  { label: '8س مسائي', start: '16:00', end: '00:00' },
-  { label: '10س', start: '08:00', end: '18:00' },
-  { label: '12س صباحي', start: '08:00', end: '20:00' },
-  { label: '12س مسائي', start: '20:00', end: '08:00' },
+const SHIFT_MODE_OPTIONS = [
+  { id: 'standard', label: 'دوام عادي (نهاري)', shortLabel: 'عادي', tone: 'neutral' },
+  { id: 'night_cross_day', label: 'شفت ليلي (يعبر منتصف الليل)', shortLabel: 'ليلي', tone: 'blue' },
+  { id: 'shift_24h', label: 'شفت 24 ساعة كامل', shortLabel: '24 ساعة', tone: 'purple' },
+  { id: 'flexible', label: 'دوام مرن', shortLabel: 'مرن', tone: 'warning' },
 ];
+
+const SHIFT_MODE_META = SHIFT_MODE_OPTIONS.reduce((acc, item) => {
+  acc[item.id] = item;
+  return acc;
+}, {});
+
+const SHIFT_PRESETS = [
+  { label: '8س صباحي', start: '08:00', end: '16:00', mode: 'standard', hours: 8 },
+  { label: '8س مسائي', start: '16:00', end: '00:00', mode: 'night_cross_day', hours: 8 },
+  { label: '10س', start: '08:00', end: '18:00', mode: 'standard', hours: 10 },
+  { label: '12س صباحي', start: '08:00', end: '20:00', mode: 'standard', hours: 12 },
+  { label: '12س مسائي', start: '20:00', end: '08:00', mode: 'night_cross_day', hours: 12 },
+  { label: '24 ساعة', start: '08:00', end: '08:00', mode: 'shift_24h', hours: 24 },
+];
+
+function inferShiftModeFromTimes(start, end, currentMode) {
+  if (currentMode === 'shift_24h' || currentMode === 'flexible') return currentMode;
+  if (start && end && end <= start) return 'night_cross_day';
+  return 'standard';
+}
+
+function resolveShiftHours(mode, start, end, explicitHours) {
+  if (mode === 'shift_24h') return 24;
+  const parsed = Number(explicitHours);
+  if (Number.isFinite(parsed) && parsed >= 4 && parsed <= 24) {
+    return Math.round(parsed * 10) / 10;
+  }
+  return computeShiftDurationHoursClient(start, end);
+}
 
 const SWATCH_COLORS = Object.values(ROLE_DEFAULT_COLORS);
 
 /**
  * Detoxed Staff Directory & Management Tab (`الموظفون`).
- * Zero outer-card-around-inner-cards bloat, zero stacked row badges,
- * inline muted metadata, and crisp BottomSheet composers.
+ * Zero outer-card-around-inner-cards bloat, crisp badges for shift_mode / 24h / base_salary / customRoles.
  */
 export default function DashboardStaffTab({
   employees = [],
+  customRoles = [],
   role = '',
   onOpenQrModal,
   onOpenPersonLog,
@@ -83,6 +120,9 @@ export default function DashboardStaffTab({
   const [empPhone, setEmpPhone] = useState('');
   const [empShiftStart, setEmpShiftStart] = useState('08:00');
   const [empShiftEnd, setEmpShiftEnd] = useState('20:00');
+  const [empShiftMode, setEmpShiftMode] = useState('standard');
+  const [empShiftDurationHours, setEmpShiftDurationHours] = useState('12');
+  const [empBaseSalary, setEmpBaseSalary] = useState('');
   const [empColor, setEmpColor] = useState(SWATCH_COLORS[2] || 'var(--g-primary-solid)');
   const [empBulkLines, setEmpBulkLines] = useState('');
   const [submittingAdd, setSubmittingAdd] = useState(false);
@@ -92,6 +132,24 @@ export default function DashboardStaffTab({
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [submittingDelete, setSubmittingDelete] = useState(false);
+
+  const roleOptions = useMemo(() => {
+    const base = [...EMPLOYEE_SYSTEM_ROLES];
+    const seen = new Set(base.map((r) => r.id));
+    for (const cr of customRoles || []) {
+      if (cr?.id && !seen.has(cr.id)) {
+        seen.add(cr.id);
+        base.push({
+          id: cr.id,
+          label: `${cr.label || cr.short_label || cr.id} (مخصص)`,
+        });
+      }
+    }
+    return base;
+  }, [customRoles]);
+
+  const canSeeSalaryBadge =
+    role === 'owner' || role === 'manager' || role === 'hr' || role === 'accountant';
 
   const deptChips = useMemo(() => {
     const counts = new Map();
@@ -123,6 +181,12 @@ export default function DashboardStaffTab({
     if (!empName.trim() || submittingAdd) return;
     setSubmittingAdd(true);
     try {
+      const resolvedHours = resolveShiftHours(
+        empShiftMode,
+        empShiftStart,
+        empShiftEnd,
+        empShiftDurationHours
+      );
       await postActionWithOfflineSupport('/api/employees', {
         emp_code: empCode.trim(),
         name: empName.trim(),
@@ -132,6 +196,9 @@ export default function DashboardStaffTab({
         phone: empPhone.trim(),
         shift_start: empShiftStart,
         shift_end: empShiftEnd,
+        shift_mode: empShiftMode,
+        shift_duration_hours: resolvedHours,
+        base_salary: Number(empBaseSalary) > 0 ? Number(empBaseSalary) : 0,
         avatar_color: empColor,
       });
       setEmpName('');
@@ -139,6 +206,9 @@ export default function DashboardStaffTab({
       setEmpRole('');
       setEmpSystemRole('');
       setEmpPhone('');
+      setEmpShiftMode('standard');
+      setEmpShiftDurationHours('12');
+      setEmpBaseSalary('');
       setAddSheetOpen(false);
       onToast?.('تمت إضافة الموظف');
       onRefresh?.();
@@ -154,12 +224,20 @@ export default function DashboardStaffTab({
     if (!empBulkLines.trim() || submittingAdd) return;
     setSubmittingAdd(true);
     try {
+      const resolvedHours = resolveShiftHours(
+        empShiftMode,
+        empShiftStart,
+        empShiftEnd,
+        empShiftDurationHours
+      );
       const res = await apiRequest('/api/employees/bulk', 'POST', {
         lines: empBulkLines,
         department: empDept,
         system_role: empSystemRole,
         shift_start: empShiftStart,
         shift_end: empShiftEnd,
+        shift_mode: empShiftMode,
+        shift_duration_hours: resolvedHours,
         avatar_color: empColor,
       });
       setEmpBulkLines('');
@@ -178,6 +256,18 @@ export default function DashboardStaffTab({
     if (!editingEmployee?.name?.trim() || submittingEdit) return;
     setSubmittingEdit(true);
     try {
+      const editMode =
+        editingEmployee.shift_mode ||
+        inferShiftModeFromTimes(
+          editingEmployee.shift_start || '08:00',
+          editingEmployee.shift_end || '20:00'
+        );
+      const editHours = resolveShiftHours(
+        editMode,
+        editingEmployee.shift_start || '08:00',
+        editingEmployee.shift_end || '20:00',
+        editingEmployee.shift_duration_hours
+      );
       await apiRequest(`/api/employees/${editingEmployee.id}`, 'PUT', {
         name: editingEmployee.name.trim(),
         emp_code: String(editingEmployee.emp_code || '').trim(),
@@ -189,7 +279,13 @@ export default function DashboardStaffTab({
         system_role: editingEmployee.system_role || '',
         phone: editingEmployee.phone || '',
         shift_start: editingEmployee.shift_start || '08:00',
-        shift_end: editingEmployee.shift_end || '17:00',
+        shift_end: editingEmployee.shift_end || '20:00',
+        shift_mode: editMode,
+        shift_duration_hours: editHours,
+        base_salary:
+          Number(editingEmployee.base_salary) > 0
+            ? Number(editingEmployee.base_salary)
+            : 0,
         avatar_color: editingEmployee.avatar_color || SWATCH_COLORS[2],
       });
       setEditingEmployee(null);
@@ -283,14 +379,32 @@ export default function DashboardStaffTab({
         ) : (
           <GroupedList>
             {filteredStaff.map((emp) => {
-              const roleLabel = emp.system_role
-                ? ROLE_ARABIC_SHORT[emp.system_role] || emp.system_role
-                : '';
+              const roleLabel =
+                emp.system_role && emp.system_role !== 'none'
+                  ? getRoleShortLabel(emp.system_role, customRoles)
+                  : '';
+              const isCustomRole = Boolean(
+                emp.system_role &&
+                  customRoles?.some((cr) => cr?.id === emp.system_role)
+              );
+              const shiftMode =
+                emp.shift_mode ||
+                inferShiftModeFromTimes(emp.shift_start, emp.shift_end);
+              const shiftHours = resolveShiftHours(
+                shiftMode,
+                emp.shift_start || '08:00',
+                emp.shift_end || '20:00',
+                emp.shift_duration_hours
+              );
+              const modeMeta = SHIFT_MODE_META[shiftMode] || SHIFT_MODE_META.standard;
+              const baseSalaryVal = Number(emp.base_salary || 0);
+
               const metaParts = [
                 emp.department,
                 emp.role_title && emp.role_title !== emp.department ? emp.role_title : '',
-                roleLabel && roleLabel !== emp.department ? roleLabel : '',
-                `${emp.shift_start || '08:00'}–${emp.shift_end || '20:00'}`,
+                shiftMode === 'shift_24h'
+                  ? '24 ساعة'
+                  : `${emp.shift_start || '08:00'}–${emp.shift_end || '20:00'}`,
                 role === 'owner' && (emp.login_password || emp.emp_code)
                   ? `#${emp.login_password || emp.emp_code}`
                   : '',
@@ -306,14 +420,38 @@ export default function DashboardStaffTab({
                       src={emp.avatar_url || ''}
                       name={emp.name}
                       role={emp.system_role || ''}
-                      color={emp.avatar_color || ''}
+                      color={
+                        emp.avatar_color ||
+                        (isCustomRole ? getRoleColor(emp.system_role, customRoles) : '')
+                      }
                       preset="initials_gradient"
                       size="sm"
                       shape="circle"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-ink truncate">
-                        {emp.name}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-semibold text-ink truncate">
+                          {emp.name}
+                        </span>
+                        {roleLabel && (
+                          <Badge tone={isCustomRole ? 'primary' : 'neutral'}>
+                            {roleLabel}
+                          </Badge>
+                        )}
+                        <Badge tone={modeMeta.tone}>
+                          <span className="num-ltr">
+                            {shiftMode === 'shift_24h'
+                              ? '24 ساعة'
+                              : `${modeMeta.shortLabel} · ${shiftHours}س`}
+                          </span>
+                        </Badge>
+                        {canSeeSalaryBadge && baseSalaryVal > 0 && (
+                          <Badge tone="success">
+                            <span className="num-ltr">
+                              {baseSalaryVal.toLocaleString('en-US')} ج.م
+                            </span>
+                          </Badge>
+                        )}
                       </div>
                       <div className="text-xs text-ink-muted truncate num-ltr">
                         {metaParts.join(' · ')}
@@ -346,7 +484,23 @@ export default function DashboardStaffTab({
 
                     <button
                       type="button"
-                      onClick={() => setEditingEmployee({ ...emp })}
+                      onClick={() =>
+                        setEditingEmployee({
+                          ...emp,
+                          shift_mode:
+                            emp.shift_mode ||
+                            inferShiftModeFromTimes(emp.shift_start, emp.shift_end),
+                          shift_duration_hours:
+                            emp.shift_duration_hours ||
+                            resolveShiftHours(
+                              emp.shift_mode ||
+                                inferShiftModeFromTimes(emp.shift_start, emp.shift_end),
+                              emp.shift_start || '08:00',
+                              emp.shift_end || '20:00'
+                            ),
+                          base_salary: emp.base_salary ?? '',
+                        })
+                      }
                       aria-label={`تعديل ${emp.name}`}
                       title="تعديل"
                       className="w-11 h-11 sm:w-9 sm:h-9 rounded-[var(--g-radius-btn)] bg-transparent hover:bg-surface-2 text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer transition-[background-color,color] duration-150 shrink-0"
@@ -486,21 +640,40 @@ export default function DashboardStaffTab({
                     onChange={(e) => setEmpSystemRole(e.target.value)}
                     className="g-input"
                   >
-                    {EMPLOYEE_SYSTEM_ROLES.map((r) => (
+                    {roleOptions.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.label}
                       </option>
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">
+                    الراتب الأساسي (ج.م)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="50"
+                    value={empBaseSalary}
+                    onChange={(e) => setEmpBaseSalary(e.target.value)}
+                    placeholder="مثال: 4500"
+                    className="g-input num-ltr"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2.5 pt-2 border-t border-line">
                 <div className="flex items-center justify-between text-xs text-ink-muted">
-                  <span className="font-medium">الشفت</span>
+                  <span className="font-medium">الشفت ونظام الدوام</span>
                   <span className="num-ltr font-semibold text-ink">
                     {formatShiftDurationArabicClient(
-                      computeShiftDurationHoursClient(empShiftStart, empShiftEnd)
+                      resolveShiftHours(
+                        empShiftMode,
+                        empShiftStart,
+                        empShiftEnd,
+                        empShiftDurationHours
+                      )
                     )}
                   </span>
                 </div>
@@ -508,7 +681,9 @@ export default function DashboardStaffTab({
                 <div className="flex items-center gap-1.5 flex-wrap">
                   {SHIFT_PRESETS.map((preset) => {
                     const active =
-                      empShiftStart === preset.start && empShiftEnd === preset.end;
+                      empShiftStart === preset.start &&
+                      empShiftEnd === preset.end &&
+                      empShiftMode === preset.mode;
                     return (
                       <button
                         key={preset.label}
@@ -516,6 +691,8 @@ export default function DashboardStaffTab({
                         onClick={() => {
                           setEmpShiftStart(preset.start);
                           setEmpShiftEnd(preset.end);
+                          setEmpShiftMode(preset.mode);
+                          setEmpShiftDurationHours(String(preset.hours));
                         }}
                         className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 rounded-[var(--g-radius-btn)] border text-xs font-medium inline-flex items-center gap-1 transition-[background-color,color,border-color] duration-150 cursor-pointer ${
                           active
@@ -529,6 +706,51 @@ export default function DashboardStaffTab({
                   })}
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-ink-muted mb-1">
+                      نوع الشفت
+                    </label>
+                    <select
+                      value={empShiftMode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value;
+                        setEmpShiftMode(nextMode);
+                        if (nextMode === 'shift_24h') {
+                          setEmpShiftDurationHours('24');
+                          setEmpShiftEnd(empShiftStart || '08:00');
+                        } else {
+                          setEmpShiftDurationHours(
+                            String(computeShiftDurationHoursClient(empShiftStart, empShiftEnd))
+                          );
+                        }
+                      }}
+                      className="g-input"
+                    >
+                      {SHIFT_MODE_OPTIONS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-ink-muted mb-1">
+                      مدة الشفت (ساعات)
+                    </label>
+                    <input
+                      type="number"
+                      min={4}
+                      max={24}
+                      step="0.5"
+                      disabled={empShiftMode === 'shift_24h'}
+                      value={empShiftMode === 'shift_24h' ? 24 : empShiftDurationHours}
+                      onChange={(e) => setEmpShiftDurationHours(e.target.value)}
+                      className="g-input num-ltr"
+                    />
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-medium text-ink-muted mb-1">
@@ -537,7 +759,23 @@ export default function DashboardStaffTab({
                     <input
                       type="time"
                       value={empShiftStart}
-                      onChange={(e) => setEmpShiftStart(e.target.value)}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        setEmpShiftStart(nextStart);
+                        if (empShiftMode === 'shift_24h') {
+                          setEmpShiftEnd(nextStart);
+                        } else {
+                          const inferred = inferShiftModeFromTimes(
+                            nextStart,
+                            empShiftEnd,
+                            empShiftMode
+                          );
+                          setEmpShiftMode(inferred);
+                          setEmpShiftDurationHours(
+                            String(computeShiftDurationHoursClient(nextStart, empShiftEnd))
+                          );
+                        }
+                      }}
                       className="g-input num-ltr"
                     />
                   </div>
@@ -548,7 +786,21 @@ export default function DashboardStaffTab({
                     <input
                       type="time"
                       value={empShiftEnd}
-                      onChange={(e) => setEmpShiftEnd(e.target.value)}
+                      onChange={(e) => {
+                        const nextEnd = e.target.value;
+                        setEmpShiftEnd(nextEnd);
+                        if (empShiftMode !== 'shift_24h') {
+                          const inferred = inferShiftModeFromTimes(
+                            empShiftStart,
+                            nextEnd,
+                            empShiftMode
+                          );
+                          setEmpShiftMode(inferred);
+                          setEmpShiftDurationHours(
+                            String(computeShiftDurationHoursClient(empShiftStart, nextEnd))
+                          );
+                        }
+                      }}
                       className="g-input num-ltr"
                     />
                   </div>
@@ -761,23 +1013,41 @@ export default function DashboardStaffTab({
                   }
                   className="g-input"
                 >
-                  {EMPLOYEE_SYSTEM_ROLES.map((r) => (
+                  {roleOptions.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.label}
                     </option>
                   ))}
                 </select>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-muted mb-1">
+                  الراتب الأساسي (ج.م)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="50"
+                  value={editingEmployee.base_salary ?? ''}
+                  onChange={(e) =>
+                    setEditingEmployee((p) => ({ ...p, base_salary: e.target.value }))
+                  }
+                  placeholder="0"
+                  className="g-input num-ltr"
+                />
+              </div>
             </div>
 
             <div className="space-y-2.5 pt-2 border-t border-line">
               <div className="flex items-center justify-between text-xs text-ink-muted">
-                <span className="font-medium">الشفت</span>
+                <span className="font-medium">الشفت ونظام الدوام</span>
                 <span className="num-ltr font-semibold text-ink">
                   {formatShiftDurationArabicClient(
-                    computeShiftDurationHoursClient(
+                    resolveShiftHours(
+                      editingEmployee.shift_mode || 'standard',
                       editingEmployee.shift_start || '08:00',
-                      editingEmployee.shift_end || '20:00'
+                      editingEmployee.shift_end || '20:00',
+                      editingEmployee.shift_duration_hours
                     )
                   )}
                 </span>
@@ -787,7 +1057,8 @@ export default function DashboardStaffTab({
                 {SHIFT_PRESETS.map((preset) => {
                   const active =
                     editingEmployee.shift_start === preset.start &&
-                    editingEmployee.shift_end === preset.end;
+                    editingEmployee.shift_end === preset.end &&
+                    (editingEmployee.shift_mode || 'standard') === preset.mode;
                   return (
                     <button
                       key={preset.label}
@@ -797,6 +1068,8 @@ export default function DashboardStaffTab({
                           ...p,
                           shift_start: preset.start,
                           shift_end: preset.end,
+                          shift_mode: preset.mode,
+                          shift_duration_hours: preset.hours,
                         }))
                       }
                       className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 rounded-[var(--g-radius-btn)] border text-xs font-medium transition-[background-color,color,border-color] duration-150 cursor-pointer ${
@@ -811,6 +1084,70 @@ export default function DashboardStaffTab({
                 })}
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">
+                    نوع الشفت
+                  </label>
+                  <select
+                    value={editingEmployee.shift_mode || 'standard'}
+                    onChange={(e) => {
+                      const nextMode = e.target.value;
+                      setEditingEmployee((p) => ({
+                        ...p,
+                        shift_mode: nextMode,
+                        shift_duration_hours:
+                          nextMode === 'shift_24h'
+                            ? 24
+                            : computeShiftDurationHoursClient(
+                                p.shift_start || '08:00',
+                                p.shift_end || '20:00'
+                              ),
+                        shift_end:
+                          nextMode === 'shift_24h'
+                            ? p.shift_start || '08:00'
+                            : p.shift_end || '20:00',
+                      }));
+                    }}
+                    className="g-input"
+                  >
+                    {SHIFT_MODE_OPTIONS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted mb-1">
+                    مدة الشفت (ساعات)
+                  </label>
+                  <input
+                    type="number"
+                    min={4}
+                    max={24}
+                    step="0.5"
+                    disabled={editingEmployee.shift_mode === 'shift_24h'}
+                    value={
+                      editingEmployee.shift_mode === 'shift_24h'
+                        ? 24
+                        : editingEmployee.shift_duration_hours ??
+                          computeShiftDurationHoursClient(
+                            editingEmployee.shift_start || '08:00',
+                            editingEmployee.shift_end || '20:00'
+                          )
+                    }
+                    onChange={(e) =>
+                      setEditingEmployee((p) => ({
+                        ...p,
+                        shift_duration_hours: e.target.value,
+                      }))
+                    }
+                    className="g-input num-ltr"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-xs font-medium text-ink-muted mb-1">
@@ -819,9 +1156,32 @@ export default function DashboardStaffTab({
                   <input
                     type="time"
                     value={editingEmployee.shift_start || '08:00'}
-                    onChange={(e) =>
-                      setEditingEmployee((p) => ({ ...p, shift_start: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setEditingEmployee((p) => {
+                        const nextMode =
+                          p.shift_mode === 'shift_24h'
+                            ? 'shift_24h'
+                            : inferShiftModeFromTimes(
+                                nextStart,
+                                p.shift_end || '20:00',
+                                p.shift_mode
+                              );
+                        return {
+                          ...p,
+                          shift_start: nextStart,
+                          shift_end: nextMode === 'shift_24h' ? nextStart : p.shift_end,
+                          shift_mode: nextMode,
+                          shift_duration_hours:
+                            nextMode === 'shift_24h'
+                              ? 24
+                              : computeShiftDurationHoursClient(
+                                  nextStart,
+                                  p.shift_end || '20:00'
+                                ),
+                        };
+                      });
+                    }}
                     className="g-input num-ltr"
                   />
                 </div>
@@ -831,10 +1191,32 @@ export default function DashboardStaffTab({
                   </label>
                   <input
                     type="time"
-                    value={editingEmployee.shift_end || '17:00'}
-                    onChange={(e) =>
-                      setEditingEmployee((p) => ({ ...p, shift_end: e.target.value }))
-                    }
+                    value={editingEmployee.shift_end || '20:00'}
+                    onChange={(e) => {
+                      const nextEnd = e.target.value;
+                      setEditingEmployee((p) => {
+                        const nextMode =
+                          p.shift_mode === 'shift_24h'
+                            ? 'shift_24h'
+                            : inferShiftModeFromTimes(
+                                p.shift_start || '08:00',
+                                nextEnd,
+                                p.shift_mode
+                              );
+                        return {
+                          ...p,
+                          shift_end: nextEnd,
+                          shift_mode: nextMode,
+                          shift_duration_hours:
+                            nextMode === 'shift_24h'
+                              ? 24
+                              : computeShiftDurationHoursClient(
+                                  p.shift_start || '08:00',
+                                  nextEnd
+                                ),
+                        };
+                      });
+                    }}
                     className="g-input num-ltr"
                   />
                 </div>

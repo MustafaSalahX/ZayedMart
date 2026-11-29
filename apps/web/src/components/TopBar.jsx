@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { buildNavTabs, getRoleCapabilities } from '../lib/navigation.js';
+import {
+  buildNavTabs,
+  getRoleCapabilities,
+  getRoleFullLabel,
+} from '../lib/navigation.js';
 import { MODE_OPTIONS, THEMES_REGISTRY } from '../lib/themeRegistry.js';
 import { useTheme } from '../lib/themeContext.jsx';
 import {
@@ -32,18 +36,19 @@ function shiftIsoDate(dateStr, deltaDays) {
 }
 
 /**
- * Adaptive 5-Architecture Top Navigation Chrome (`TopBar`):
- * - minimal-slim: 52px single-row flat typographic bar, 1px hairline, underlined links (0 pills, 0 brand bar)
- * - floating-glass-capsule: detached iOS 26 frosted glass capsule with Fresnel rim over <AmbientBackdrop />
- * - editorial-rule: warm editorial bar + 1px champagne-gold bottom gradient rule
- * - studio-segmented: crisp studio bar housing a recessed segmented nav pill track
- * - classic-clean: clean detoxed ZayedMart bar with 2px Zayed Blue top hairline & M3 tonal pills
+ * Crisp Light Top Navigation Bar (`TopBar`):
+ * - fresh-clean (Default ZayedMart V5): Airy #FFFFFF bar, 1px hairline border,
+ *   fresh green #22A05B active pill, avatar tap opens `profile` tab directly.
+ * - Preserves shadcn-sidebar-header, minimal-slim, floating-glass-capsule,
+ *   editorial-rule, studio-segmented, and classic-clean layouts.
  */
 export default function TopBar({
   storeName,
   branchName,
+  logoUrl = '',
   authUser,
   permissions = [],
+  customRoles = [],
   onLockToKiosk,
   onLogout,
   activeTab,
@@ -76,6 +81,7 @@ export default function TopBar({
   const headerLayout = arch.shell.headerLayout;
   const darkMode = darkModeProp !== undefined ? darkModeProp : themeCtx.darkMode;
 
+  const isFresh = headerLayout === 'fresh-clean';
   const isShadcnHeader = headerLayout === 'shadcn-sidebar-header';
   const isMinimal = headerLayout === 'minimal-slim';
   const isGlass = headerLayout === 'floating-glass-capsule';
@@ -91,18 +97,22 @@ export default function TopBar({
     includeSettings: true,
   });
 
-  const operationalTabsCount = navTabs.filter((t) => t.id !== 'settings').length;
+  const operationalTabsCount = navTabs.filter(
+    (t) => t.id !== 'settings' && t.id !== 'profile'
+  ).length;
   const isSingleShortageRole =
     operationalTabsCount === 1 && navTabs[0]?.id === 'shortages';
   const showDateControl =
-    !isSingleShortageRole && activeTab !== 'schedule' && activeTab !== 'settings';
+    !isSingleShortageRole &&
+    !['schedule', 'settings', 'hr', 'payroll', 'profile', 'my_attendance'].includes(
+      activeTab
+    );
 
   const isToday = !selectedDate || selectedDate === todayKey;
   const shortDateDisplay = isToday
     ? 'اليوم'
     : String(selectedDate || '').slice(5).replace('-', '/');
 
-  // Quiet status dot when online; compact label ONLY when offline, syncing, or queued
   const showSyncText =
     isSyncing || connectionMode === 'offline_cached' || offlineQueueCount > 0;
   const syncDotCls = isSyncing
@@ -130,6 +140,8 @@ export default function TopBar({
     currentTabMeta?.fullLabel ||
     currentTabMeta?.label ||
     (activeTab === 'settings' ? 'الإعدادات' : 'الرئيسية');
+  const roleLabel =
+    authUser?.role_label || getRoleFullLabel(role, customRoles) || role || '';
 
   function handleToggleMode() {
     if (onToggleDarkMode) {
@@ -167,6 +179,15 @@ export default function TopBar({
     }
   }
 
+  function handleOpenProfileTab() {
+    setSettingsSheetOpen(false);
+    if (onSelectTab) {
+      onSelectTab('profile');
+    } else {
+      onOpenProfileModal?.();
+    }
+  }
+
   function handleTabClick(tabId) {
     if (tabId === 'settings') {
       handleOpenFullSettings('profile');
@@ -175,7 +196,7 @@ export default function TopBar({
     }
   }
 
-  /* ── Desktop Inline Navigation (Rendered per Active Theme Architecture) ── */
+  /* ── Desktop Inline Navigation ── */
   const desktopNav =
     navTabs.length > 1 ? (
       <nav
@@ -187,15 +208,46 @@ export default function TopBar({
             ? 'gap-4 h-full'
             : isModern
             ? 'gap-0.5 p-1 rounded-xl bg-surface-2 border border-line'
-            : isGlass
-            ? 'gap-1'
             : 'gap-1'
         }`}
       >
         {navTabs.map((tab) => {
           const isActive = activeTab === tab.id;
-          const badgeCount = tab.alertCount > 0 ? tab.alertCount : tab.count > 0 ? tab.count : 0;
+          const badgeCount =
+            tab.alertCount > 0 ? tab.alertCount : tab.count > 0 ? tab.count : 0;
           const isAlert = tab.alertCount > 0;
+
+          if (isFresh) {
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => handleTabClick(tab.id)}
+                className={`min-h-[36px] px-3 py-1 rounded-full text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,background-color,color] duration-150 ease-[var(--g-ease-out)] active:scale-[0.97] cursor-pointer ${
+                  isActive
+                    ? 'bg-primary-solid text-on-primary font-semibold'
+                    : 'text-ink-muted hover:bg-surface-2 hover:text-ink font-medium'
+                }`}
+              >
+                <Icon name={tab.icon} size={17} filled={isActive} />
+                <span>{tab.shortLabel || tab.label}</span>
+                {badgeCount > 0 && (
+                  <span
+                    className={`num-ltr text-[10px] font-bold leading-none px-1.5 py-0.5 rounded-full ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : isAlert
+                        ? 'bg-danger-bg text-danger'
+                        : 'bg-surface-2 text-ink-muted'
+                    }`}
+                  >
+                    {badgeCount > 99 ? '99+' : badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          }
 
           if (isMinimal || isElegant) {
             return (
@@ -245,7 +297,7 @@ export default function TopBar({
                 onClick={() => handleTabClick(tab.id)}
                 className={`min-h-[34px] px-2.5 py-1 rounded-[9px] text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[background-color,color,box-shadow] duration-150 cursor-pointer ${
                   isActive
-                    ? 'bg-surface text-ink font-semibold border border-line-subtle shadow-2xs'
+                    ? 'bg-surface text-ink font-semibold border border-line-subtle'
                     : 'text-ink-muted hover:text-ink font-medium border border-transparent'
                 }`}
               >
@@ -270,9 +322,9 @@ export default function TopBar({
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleTabClick(tab.id)}
-                className={`min-h-[36px] px-3 py-1 rounded-full text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,background-color,color,box-shadow] duration-150 ease-[var(--g-ease-out)] active:scale-[0.97] cursor-pointer ${
+                className={`min-h-[36px] px-3 py-1 rounded-full text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-[transform,background-color,color] duration-150 ease-[var(--g-ease-out)] active:scale-[0.97] cursor-pointer ${
                   isActive
-                    ? 'bg-glass-pill text-ink font-semibold shadow-[var(--g-glass-pill-specular)]'
+                    ? 'bg-glass-pill text-ink font-semibold'
                     : 'text-ink-muted hover:text-ink hover:bg-glass-control font-medium'
                 }`}
               >
@@ -303,11 +355,7 @@ export default function TopBar({
                   : 'text-ink-muted hover:bg-surface-2 hover:text-ink font-medium'
               }`}
             >
-              <Icon
-                name={tab.icon}
-                size={17}
-                filled={isActive}
-              />
+              <Icon name={tab.icon} size={17} filled={isActive} />
               <span>{tab.shortLabel || tab.label}</span>
               {badgeCount > 0 && (
                 <span
@@ -325,7 +373,9 @@ export default function TopBar({
     ) : null;
 
   /* ── Shared Single-Row Header Inner Content ── */
-  const controlBtnBaseCls = isMinimal
+  const controlBtnBaseCls = isFresh
+    ? 'min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] px-2 rounded-[var(--g-radius-btn)] bg-surface-2 hover:bg-primary-container border border-line text-ink hover:text-on-primary-container items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97] cursor-pointer shrink-0'
+    : isMinimal
     ? 'min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] px-2 rounded-[6px] text-ink-muted hover:text-ink hover:bg-surface-2 items-center justify-center gap-1.5 text-xs font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] cursor-pointer shrink-0'
     : isGlass
     ? 'min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] px-2.5 rounded-full bg-glass-control border border-[var(--g-glass-border)] text-ink items-center justify-center gap-1.5 text-xs font-medium transition-[transform,background-color] duration-150 active:scale-[0.97] cursor-pointer shrink-0'
@@ -339,9 +389,19 @@ export default function TopBar({
     >
       {/* Start: Store Mark + Concise Name + Minimal Sync Status Dot */}
       <div className="flex items-center gap-2 min-w-0 shrink-0">
-        <BrandLogo alt={storeName || 'زايد مارت'} size="xs" />
+        {logoUrl ? (
+          <img
+            src={logoUrl}
+            alt={storeName || 'زايد مارت'}
+            className="w-7 h-7 rounded-lg object-cover border border-line shrink-0"
+          />
+        ) : (
+          <BrandLogo alt={storeName || 'زايد مارت'} size="xs" />
+        )}
         <h1
-          className={`text-sm ${arch.surfaces.headingWeight} tracking-tight m-0 truncate text-ink max-w-[125px] sm:max-w-[160px]`}
+          className={`text-sm ${arch.surfaces.headingWeight} tracking-tight m-0 truncate max-w-[125px] sm:max-w-[160px] ${
+            isFresh ? 'text-[var(--g-brand-deep)]' : 'text-ink'
+          }`}
         >
           {storeName || 'زايد مارت'}
         </h1>
@@ -355,7 +415,7 @@ export default function TopBar({
       {/* Center: Single-Row Desktop Navigation */}
       {desktopNav}
 
-      {/* End: Date + Compact Tools + Avatar Trigger */}
+      {/* End: Date + Compact Tools + Avatar (opens Profile) + Quick Menu */}
       <div className="flex items-center gap-1.5 shrink-0">
         {showDateControl && (
           <>
@@ -373,7 +433,9 @@ export default function TopBar({
 
             <div
               className={`hidden sm:flex items-center gap-1 shrink-0 ${
-                isMinimal
+                isFresh
+                  ? 'px-2.5 min-h-[36px] rounded-[var(--g-radius-btn)] bg-surface-2 border border-line'
+                  : isMinimal
                   ? 'px-1.5 min-h-[34px] rounded-[6px] hover:bg-surface-2'
                   : isGlass
                   ? 'px-3 min-h-[36px] rounded-full bg-glass-control border border-[var(--g-glass-border)]'
@@ -443,18 +505,16 @@ export default function TopBar({
           </button>
         )}
 
-        {/* Compact Account & Quick Menu Trigger (>= 44x44px hit target) */}
+        {/* Avatar tap opens `profile` tab cleanly (>= 44x44px mobile hit target) */}
         <button
           type="button"
-          onClick={() => setSettingsSheetOpen(true)}
-          aria-label="القائمة والحساب"
-          title={authUser?.display_name || 'الحساب'}
-          className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center gap-1.5 transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer shrink-0 ${
-            isMinimal
-              ? 'rounded-full hover:bg-surface-2 px-1'
-              : isGlass
-              ? 'rounded-full p-0.5 bg-glass-control border border-[var(--g-glass-border)]'
-              : 'rounded-full p-0.5 hover:bg-surface-2'
+          onClick={handleOpenProfileTab}
+          aria-label={`حسابي: ${authUser?.display_name || 'الحساب'}`}
+          title="حسابي"
+          className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer shrink-0 rounded-full p-0.5 ${
+            activeTab === 'profile'
+              ? 'ring-2 ring-primary bg-primary-container'
+              : 'hover:bg-surface-2'
           }`}
         >
           <RoleAvatar
@@ -466,6 +526,17 @@ export default function TopBar({
             size="xs"
           />
         </button>
+
+        {/* Quick Menu & Theme Sheet Trigger */}
+        <button
+          type="button"
+          onClick={() => setSettingsSheetOpen(true)}
+          aria-label="القائمة السريعة"
+          title="القائمة السريعة"
+          className={`inline-flex ${controlBtnBaseCls}`}
+        >
+          <Icon name="more_vert" size={18} />
+        </button>
       </div>
     </div>
   );
@@ -473,9 +544,9 @@ export default function TopBar({
   return (
     <>
       {isShadcnHeader ? (
-        <header className="sticky top-0 z-30 w-full bg-canvas/95 pt-[var(--safe-top)]">
+        <header className="sticky top-0 z-30 w-full bg-surface pt-[var(--safe-top)]">
           {/* Desktop Shadcn Sidebar Header */}
-          <div className="hidden md:flex h-14 border-b border-line bg-canvas/95 px-4 lg:px-6 items-center justify-between gap-3">
+          <div className="hidden md:flex h-14 border-b border-line bg-surface px-4 lg:px-6 items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
@@ -544,13 +615,42 @@ export default function TopBar({
               >
                 <Icon name={darkMode ? 'light_mode' : 'dark_mode'} size={17} />
               </button>
+
+              <button
+                type="button"
+                onClick={handleOpenProfileTab}
+                aria-label={`حسابي: ${authUser?.display_name || 'الحساب'}`}
+                title="حسابي"
+                className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full p-0.5 transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer shrink-0 ${
+                  activeTab === 'profile'
+                    ? 'ring-2 ring-primary bg-primary-container'
+                    : 'hover:bg-surface-2'
+                }`}
+              >
+                <RoleAvatar
+                  src={authUser?.effective_avatar_url || authUser?.avatar_url}
+                  name={authUser?.display_name}
+                  role={role}
+                  color={authUser?.avatar_color}
+                  preset={authUser?.avatar_preset}
+                  size="xs"
+                />
+              </button>
             </div>
           </div>
 
           {/* Mobile Shadcn Compact Header */}
-          <div className="flex md:hidden h-14 border-b border-line bg-canvas/95 px-3 items-center justify-between gap-2">
+          <div className="flex md:hidden h-14 border-b border-line bg-surface px-3 items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 min-w-0">
-              <BrandLogo alt={storeName || 'زايد مارت'} size="xs" />
+              {logoUrl ? (
+                <img
+                  src={logoUrl}
+                  alt={storeName || 'زايد مارت'}
+                  className="w-7 h-7 rounded-lg object-cover border border-line shrink-0"
+                />
+              ) : (
+                <BrandLogo alt={storeName || 'زايد مارت'} size="xs" />
+              )}
               <h1 className="text-sm font-semibold tracking-tight m-0 truncate text-ink max-w-[130px]">
                 {storeName || 'زايد مارت'}
               </h1>
@@ -577,10 +677,14 @@ export default function TopBar({
 
               <button
                 type="button"
-                onClick={() => setSettingsSheetOpen(true)}
-                aria-label="القائمة والحساب"
-                title={authUser?.display_name || 'الحساب'}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-surface-2 transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer shrink-0"
+                onClick={handleOpenProfileTab}
+                aria-label={`حسابي: ${authUser?.display_name || 'الحساب'}`}
+                title="حسابي"
+                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full transition-[transform,background-color] duration-150 active:scale-[0.96] cursor-pointer shrink-0 ${
+                  activeTab === 'profile'
+                    ? 'ring-2 ring-primary bg-primary-container'
+                    : 'hover:bg-surface-2'
+                }`}
               >
                 <RoleAvatar
                   src={authUser?.effective_avatar_url || authUser?.avatar_url}
@@ -590,6 +694,15 @@ export default function TopBar({
                   preset={authUser?.avatar_preset}
                   size="xs"
                 />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsSheetOpen(true)}
+                aria-label="القائمة السريعة"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-[var(--g-radius-btn)] hover:bg-surface-2 text-ink cursor-pointer shrink-0"
+              >
+                <Icon name="more_vert" size={18} />
               </button>
             </div>
           </div>
@@ -607,7 +720,11 @@ export default function TopBar({
           }`}
         >
           {arch.shell.showBrandBar && <div className="google-brand-bar" />}
-          <div className={`${arch.shell.maxContentWidth} mx-auto px-3 sm:px-6 ${isMinimal || isElegant ? '' : 'py-1'}`}>
+          <div
+            className={`${arch.shell.maxContentWidth} mx-auto px-3 sm:px-6 ${
+              isMinimal || isElegant ? '' : 'py-1'
+            }`}
+          >
             {headerInner}
           </div>
           {isElegant && <div className="g-header-editorial-rule" />}
@@ -657,16 +774,15 @@ export default function TopBar({
         </div>
       </BottomSheet>
 
-      {/* Detoxed Quick Account & 5-Theme Sheet */}
+      {/* Quick Account, Theme & Navigation Sheet */}
       <BottomSheet
         open={settingsSheetOpen}
         onClose={() => setSettingsSheetOpen(false)}
         title={authUser?.display_name || 'الحساب'}
-        subtitle={`${authUser?.role_label || role || ''}${branchName ? ` · ${branchName}` : ''}`}
+        subtitle={`${roleLabel}${branchName ? ` · ${branchName}` : ''}`}
         maxWidth="max-w-md"
       >
         <div className="space-y-4">
-          {/* Quick Mode & 5-Theme Switcher */}
           <div className="space-y-2.5">
             <SegmentedControl
               fullWidth
@@ -703,8 +819,15 @@ export default function TopBar({
             </div>
           </div>
 
-          {/* Grouped Clean Shortcuts */}
           <GroupedList>
+            <GroupedRow onClick={handleOpenProfileTab}>
+              <span className="flex items-center gap-2.5 text-sm font-medium text-ink">
+                <Icon name="account_circle" size={19} className="text-primary" />
+                <span>حسابي وسجلي الشهري</span>
+              </span>
+              <Icon name="chevron_left" size={18} className="text-ink-muted ltr:rotate-180" />
+            </GroupedRow>
+
             <GroupedRow onClick={() => handleOpenFullSettings('profile')}>
               <span className="flex items-center gap-2.5 text-sm font-medium text-ink">
                 <Icon name="settings" size={19} className="text-ink-muted" />
@@ -721,7 +844,7 @@ export default function TopBar({
             >
               <span className="flex items-center gap-2.5 text-sm font-medium text-ink">
                 <Icon name="qr_code_2" size={19} className="text-ink-muted" />
-                <span>بطاقة QR وسجلي</span>
+                <span>بطاقة QR السريعة</span>
               </span>
               <Icon name="chevron_left" size={18} className="text-ink-muted ltr:rotate-180" />
             </GroupedRow>
@@ -771,7 +894,7 @@ export default function TopBar({
               </GroupedRow>
             )}
 
-            {caps.isAdminLevel && (
+            {caps.canKiosk && (
               <GroupedRow
                 onClick={() => {
                   setSettingsSheetOpen(false);
@@ -780,7 +903,7 @@ export default function TopBar({
               >
                 <span className="flex items-center gap-2.5 text-sm font-medium text-ink">
                   <Icon name="touch_app" size={19} className="text-ink-muted" />
-                  <span>وضع الكشك</span>
+                  <span>فتح وضع الكشك</span>
                 </span>
                 <Icon name="chevron_left" size={18} className="text-ink-muted ltr:rotate-180" />
               </GroupedRow>

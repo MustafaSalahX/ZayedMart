@@ -7,6 +7,8 @@ import SettingsProfileSection from './settings/SettingsProfileSection.jsx';
 import SettingsRoleAccountsSection from './settings/SettingsRoleAccountsSection.jsx';
 import SettingsSecuritySection from './settings/SettingsSecuritySection.jsx';
 import SettingsSystemSection from './settings/SettingsSystemSection.jsx';
+import WhiteLabelSettingsCard from './WhiteLabelSettingsCard.jsx';
+import OdooSyncSettingsCard from './OdooSyncSettingsCard.jsx';
 import { Button, FilterChipRail, Icon } from './ui/index.js';
 
 /**
@@ -38,6 +40,7 @@ export default function SettingsView({
 
   const role = authUser?.role || '';
   const canManageUsers = hasPermission(permissions, role, 'users:manage');
+  const canManageSettings = hasPermission(permissions, role, 'settings:manage');
   const canAccessSystem = hasAnyPermission(permissions, role, [
     'settings:manage',
     'backup:manage',
@@ -220,14 +223,31 @@ export default function SettingsView({
           )}
 
           {activeSection === 'system' && canAccessSystem && (
-            <SettingsSystemSection
-              data={data}
-              authUser={authUser}
-              permissions={permissions}
-              connectionMode={connectionMode}
-              onRefresh={onRefresh}
-              onToast={onToast}
-            />
+            <div className="space-y-6">
+              <SettingsSystemSection
+                data={data}
+                authUser={authUser}
+                permissions={permissions}
+                connectionMode={connectionMode}
+                onRefresh={onRefresh}
+                onToast={onToast}
+              />
+
+              {canManageSettings && (
+                <WhiteLabelSettingsCard
+                  activeBranch={data?.activeBranch}
+                  onBranchUpdated={onRefresh}
+                  onToast={onToast}
+                />
+              )}
+
+              {canManageSettings && (
+                <OdooSyncSettingsCard
+                  onToast={onToast}
+                  onRefresh={onRefresh}
+                />
+              )}
+            </div>
           )}
         </div>
       </div>
