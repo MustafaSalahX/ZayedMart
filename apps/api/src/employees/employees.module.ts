@@ -11,16 +11,110 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  computeShiftDurationHours,
   inferDefaultRoleFromDepartment,
   normalizeDigits,
   ROLES_METADATA,
 } from '@zayed-mart/shared';
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-import { decryptPasswordForAdmin, getClientIp } from '../common/crypto.util';
+import { getClientIp } from '../common/crypto.util';
 import { AuthContext, CurrentAuth, RequirePermission } from '../common/decorators';
 import { DatabaseService } from '../database/database.service';
 import { RealtimeService } from '../realtime/realtime.service';
+
+const VALID_SHIFT_MODES = new Set(['standard', 'night_cross_day', 'shift_24h', 'flexible']);
+
+function parseNonNegativeRate(raw: unknown, fallback = 0): number {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const cleaned = normalizeDigits(String(raw)).trim();
+  if (!cleaned) return fallback;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : fallback;
+}
+
+function normalizeWeeklyCalendarJson(raw: unknown, fallback = '{}'): string {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return '{}';
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return JSON.stringify(parsed);
+      }
+    } catch {
+      return fallback;
+    }
+    return fallback;
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    return JSON.stringify(raw);
+  }
+  return fallback;
+}
+
+function resolveEmployeeV5Fields(body: any, existing?: any) {
+  const shift_start = String(body?.shift_start ?? existing?.shift_start ?? '08:00').trim() || '08:00';
+  const shift_end = String(body?.shift_end ?? existing?.shift_end ?? '20:00').trim() || '20:00';
+  const branch_id = String(body?.branch_id ?? existing?.branch_id ?? 'main').trim() || 'main';
+
+  const rawMode = String(body?.shift_mode ?? existing?.shift_mode ?? '').trim();
+  const explicitHours = parseNonNegativeRate(
+    body?.shift_duration_hours ?? existing?.shift_duration_hours,
+    0
+  );
+
+  let shift_duration_hours: number;
+  if (rawMode === 'shift_24h') {
+    shift_duration_hours = 24;
+  } else if (explicitHours >= 4 && explicitHours <= 24) {
+    shift_duration_hours = Math.round(explicitHours * 10) / 10;
+  } else {
+    shift_duration_hours = computeShiftDurationHours(
+      shift_start,
+      shift_end,
+      VALID_SHIFT_MODES.has(rawMode) ? rawMode : undefined,
+      null
+    );
+  }
+
+  let shift_mode = 'standard';
+  if (VALID_SHIFT_MODES.has(rawMode)) {
+    shift_mode = rawMode;
+  } else if (shift_duration_hours === 24) {
+    shift_mode = 'shift_24h';
+  } else if (shift_end <= shift_start) {
+    shift_mode = 'night_cross_day';
+  }
+
+  if (shift_mode === 'shift_24h') {
+    shift_duration_hours = 24;
+  }
+
+  const weekly_calendar_json = normalizeWeeklyCalendarJson(
+    body?.weekly_calendar_json,
+    typeof existing?.weekly_calendar_json === 'string' && existing.weekly_calendar_json.trim()
+      ? existing.weekly_calendar_json
+      : '{}'
+  );
+
+  const base_salary = parseNonNegativeRate(body?.base_salary, Number(existing?.base_salary || 0));
+  const daily_rate = parseNonNegativeRate(body?.daily_rate, Number(existing?.daily_rate || 0));
+  const hourly_rate = parseNonNegativeRate(body?.hourly_rate, Number(existing?.hourly_rate || 0));
+
+  return {
+    branch_id,
+    shift_start,
+    shift_end,
+    shift_mode,
+    shift_duration_hours,
+    weekly_calendar_json,
+    base_salary,
+    daily_rate,
+    hourly_rate,
+  };
+}
 
 @Controller('api/employees')
 export class EmployeesController {
@@ -28,6 +122,46 @@ export class EmployeesController {
     private readonly db: DatabaseService,
     private readonly realtime: RealtimeService
   ) {}
+
+  private async resolveEmployeeRole(
+    rawSystemRole: unknown,
+    department: string,
+    roleTitle: string
+  ): Promise<{ roleId: string; roleLabel: string }> {
+    const clean = String(rawSystemRole || '').trim();
+    if (clean === 'none') {
+      return { roleId: 'none', roleLabel: 'بدون صلاحية دخول' };
+    }
+    if (clean && ROLES_METADATA[clean]) {
+      return {
+        roleId: clean,
+        roleLabel: ROLES_METADATA[clean].shortLabel || ROLES_METADATA[clean].label,
+      };
+    }
+    if (clean) {
+      const custom = await this.db
+        .queryOne<any>(
+          'SELECT id, label, short_label FROM custom_roles WHERE id = ? AND is_active = 1 LIMIT 1',
+          [clean]
+        )
+        .catch(() => null);
+      if (custom) {
+        return {
+          roleId: custom.id,
+          roleLabel: String(custom.short_label || custom.label || custom.id).trim(),
+        };
+      }
+    }
+    const inferred = inferDefaultRoleFromDepartment(department, roleTitle);
+    return {
+      roleId: inferred,
+      roleLabel: ROLES_METADATA[inferred]?.shortLabel || inferred,
+    };
+  }
+
+  private hasEmployeesV5Cols(): boolean {
+    return Boolean((this.db as any).schemaCaps?.employeesV5);
+  }
 
   @Post()
   @RequirePermission('staff:manage')
@@ -70,10 +204,11 @@ export class EmployeesController {
       const code = cleanCode || rawCustomPass || (await this.db.generateNextEmpCode());
       const effectivePass = rawCustomPass || code;
 
-      const resolvedRole =
-        system_role && (ROLES_METADATA[system_role] || system_role === 'none')
-          ? system_role
-          : inferDefaultRoleFromDepartment(department, role_title);
+      const { roleId: resolvedRole, roleLabel } = await this.resolveEmployeeRole(
+        system_role,
+        department,
+        role_title
+      );
 
       if (login_enabled && resolvedRole !== 'none' && effectivePass) {
         const conflict = await this.db.findPasswordConflict(effectivePass);
@@ -84,39 +219,92 @@ export class EmployeesController {
         }
       }
 
+      const v5 = resolveEmployeeV5Fields(body);
       const now = new Date().toISOString();
-      await this.db.execute(
-        `INSERT INTO employees (
-          id, emp_code, name, department, role_title, system_role, login_enabled, shift_start, shift_end, avatar_color, phone, is_active, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-        ON CONFLICT (id) DO UPDATE SET
-          emp_code = EXCLUDED.emp_code,
-          name = EXCLUDED.name,
-          department = EXCLUDED.department,
-          role_title = EXCLUDED.role_title,
-          system_role = EXCLUDED.system_role,
-          login_enabled = EXCLUDED.login_enabled,
-          shift_start = EXCLUDED.shift_start,
-          shift_end = EXCLUDED.shift_end,
-          avatar_color = EXCLUDED.avatar_color,
-          phone = EXCLUDED.phone,
-          is_active = 1,
-          updated_at = EXCLUDED.updated_at`,
-        [
-          id,
-          code,
-          String(name).trim(),
-          department,
-          role_title,
-          resolvedRole,
-          login_enabled ? 1 : 0,
-          shift_start,
-          shift_end,
-          avatar_color,
-          phone,
-          now,
-        ]
-      );
+      if (this.hasEmployeesV5Cols()) {
+        await this.db.execute(
+          `INSERT INTO employees (
+            id, emp_code, name, department, role_title, system_role, login_enabled,
+            shift_start, shift_end, avatar_color, phone, is_active, updated_at,
+            branch_id, shift_mode, shift_duration_hours, weekly_calendar_json,
+            base_salary, daily_rate, hourly_rate
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT (id) DO UPDATE SET
+            emp_code = EXCLUDED.emp_code,
+            name = EXCLUDED.name,
+            department = EXCLUDED.department,
+            role_title = EXCLUDED.role_title,
+            system_role = EXCLUDED.system_role,
+            login_enabled = EXCLUDED.login_enabled,
+            shift_start = EXCLUDED.shift_start,
+            shift_end = EXCLUDED.shift_end,
+            avatar_color = EXCLUDED.avatar_color,
+            phone = EXCLUDED.phone,
+            is_active = 1,
+            updated_at = EXCLUDED.updated_at,
+            branch_id = EXCLUDED.branch_id,
+            shift_mode = EXCLUDED.shift_mode,
+            shift_duration_hours = EXCLUDED.shift_duration_hours,
+            weekly_calendar_json = EXCLUDED.weekly_calendar_json,
+            base_salary = EXCLUDED.base_salary,
+            daily_rate = EXCLUDED.daily_rate,
+            hourly_rate = EXCLUDED.hourly_rate`,
+          [
+            id,
+            code,
+            String(name).trim(),
+            department,
+            role_title,
+            resolvedRole,
+            login_enabled ? 1 : 0,
+            v5.shift_start,
+            v5.shift_end,
+            avatar_color,
+            phone,
+            now,
+            v5.branch_id,
+            v5.shift_mode,
+            v5.shift_duration_hours,
+            v5.weekly_calendar_json,
+            v5.base_salary,
+            v5.daily_rate,
+            v5.hourly_rate,
+          ]
+        );
+      } else {
+        await this.db.execute(
+          `INSERT INTO employees (
+            id, emp_code, name, department, role_title, system_role, login_enabled, shift_start, shift_end, avatar_color, phone, is_active, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+          ON CONFLICT (id) DO UPDATE SET
+            emp_code = EXCLUDED.emp_code,
+            name = EXCLUDED.name,
+            department = EXCLUDED.department,
+            role_title = EXCLUDED.role_title,
+            system_role = EXCLUDED.system_role,
+            login_enabled = EXCLUDED.login_enabled,
+            shift_start = EXCLUDED.shift_start,
+            shift_end = EXCLUDED.shift_end,
+            avatar_color = EXCLUDED.avatar_color,
+            phone = EXCLUDED.phone,
+            is_active = 1,
+            updated_at = EXCLUDED.updated_at`,
+          [
+            id,
+            code,
+            String(name).trim(),
+            department,
+            role_title,
+            resolvedRole,
+            login_enabled ? 1 : 0,
+            v5.shift_start,
+            v5.shift_end,
+            avatar_color,
+            phone,
+            now,
+          ]
+        );
+      }
 
       const created = await this.db.queryOne<any>('SELECT * FROM employees WHERE id = ?', [id]);
       await this.db.syncEmployeeLoginAccount(created, {
@@ -131,7 +319,7 @@ export class EmployeesController {
         userName: auth.user.display_name,
         role: auth.user.role,
         action: 'إضافة موظف جديد',
-        details: `إضافة الموظف "${String(name).trim()}" (${department}) بكود/باسورد #${effectivePass} وصلاحية (${ROLES_METADATA[resolvedRole]?.shortLabel || resolvedRole})`,
+        details: `إضافة الموظف "${String(name).trim()}" (${department}) بكود/باسورد #${effectivePass} وصلاحية (${roleLabel})`,
         ip: getClientIp(req),
       });
 
@@ -172,6 +360,13 @@ export class EmployeesController {
       let nextCodeNum = parseInt(await this.db.generateNextEmpCode(), 10) || 101;
       let addedCount = 0;
       const createdIds: string[] = [];
+      const v5 = resolveEmployeeV5Fields(body);
+      const useV5 = this.hasEmployeesV5Cols();
+
+      // Resolve custom role once before entering the transaction
+      const explicitBulkRole = system_role
+        ? await this.resolveEmployeeRole(system_role, department, '')
+        : null;
 
       await this.db.withTransaction(async (client) => {
         for (const rawLine of cleanLines) {
@@ -180,35 +375,66 @@ export class EmployeesController {
           if (!name) continue;
           const roleTitle = parts[1] || '';
           const phone = parts[2] || '';
-          const resolvedRole =
-            system_role && (ROLES_METADATA[system_role] || system_role === 'none')
-              ? system_role
-              : inferDefaultRoleFromDepartment(department, roleTitle);
+          const resolvedRole = explicitBulkRole
+            ? explicitBulkRole.roleId
+            : inferDefaultRoleFromDepartment(department, roleTitle);
 
           let candidateCode = String(nextCodeNum++);
           while (await this.db.findPasswordConflict(candidateCode)) {
             candidateCode = String(nextCodeNum++);
           }
           const empId = crypto.randomUUID();
-          await this.db.execute(
-            `INSERT INTO employees (
-              id, emp_code, name, department, role_title, system_role, login_enabled, shift_start, shift_end, avatar_color, phone, is_active, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?)`,
-            [
-              empId,
-              candidateCode,
-              name,
-              department,
-              roleTitle,
-              resolvedRole,
-              shift_start,
-              shift_end,
-              avatar_color,
-              phone,
-              now,
-            ],
-            client
-          );
+          if (useV5) {
+            await this.db.execute(
+              `INSERT INTO employees (
+                id, emp_code, name, department, role_title, system_role, login_enabled,
+                shift_start, shift_end, avatar_color, phone, is_active, updated_at,
+                branch_id, shift_mode, shift_duration_hours, weekly_calendar_json,
+                base_salary, daily_rate, hourly_rate
+              ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                empId,
+                candidateCode,
+                name,
+                department,
+                roleTitle,
+                resolvedRole,
+                v5.shift_start,
+                v5.shift_end,
+                avatar_color,
+                phone,
+                now,
+                v5.branch_id,
+                v5.shift_mode,
+                v5.shift_duration_hours,
+                v5.weekly_calendar_json,
+                v5.base_salary,
+                v5.daily_rate,
+                v5.hourly_rate,
+              ],
+              client
+            );
+          } else {
+            await this.db.execute(
+              `INSERT INTO employees (
+                id, emp_code, name, department, role_title, system_role, login_enabled, shift_start, shift_end, avatar_color, phone, is_active, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 1, ?)`,
+              [
+                empId,
+                candidateCode,
+                name,
+                department,
+                roleTitle,
+                resolvedRole,
+                shift_start,
+                shift_end,
+                avatar_color,
+                phone,
+                now,
+              ],
+              client
+            );
+          }
           createdIds.push(empId);
           addedCount += 1;
         }
@@ -266,10 +492,11 @@ export class EmployeesController {
       const rawCustomPass = normalizeDigits(String(login_password || '').trim());
       const effectivePass = rawCustomPass || cleanCode;
 
-      const resolvedRole =
-        system_role && (ROLES_METADATA[system_role] || system_role === 'none')
-          ? system_role
-          : inferDefaultRoleFromDepartment(department, role_title);
+      const { roleId: resolvedRole } = await this.resolveEmployeeRole(
+        system_role,
+        department,
+        role_title
+      );
 
       const linkedUser = await this.db.queryOne<{ id: string }>(
         'SELECT id FROM system_users WHERE employee_id = ? LIMIT 1',
@@ -291,25 +518,59 @@ export class EmployeesController {
         }
       }
 
-      await this.db.execute(
-        `UPDATE employees
-         SET emp_code = ?, name = ?, department = ?, role_title = ?, system_role = ?, login_enabled = ?, shift_start = ?, shift_end = ?, avatar_color = ?, phone = ?, updated_at = ?
-         WHERE id = ?`,
-        [
-          cleanCode,
-          String(name).trim(),
-          department,
-          role_title,
-          resolvedRole,
-          login_enabled ? 1 : 0,
-          shift_start,
-          shift_end,
-          avatar_color,
-          phone,
-          new Date().toISOString(),
-          existing.id,
-        ]
-      );
+      const v5 = resolveEmployeeV5Fields(body, existing);
+      const nowIso = new Date().toISOString();
+      if (this.hasEmployeesV5Cols()) {
+        await this.db.execute(
+          `UPDATE employees
+           SET emp_code = ?, name = ?, department = ?, role_title = ?, system_role = ?, login_enabled = ?,
+               shift_start = ?, shift_end = ?, avatar_color = ?, phone = ?, updated_at = ?,
+               branch_id = ?, shift_mode = ?, shift_duration_hours = ?, weekly_calendar_json = ?,
+               base_salary = ?, daily_rate = ?, hourly_rate = ?
+           WHERE id = ?`,
+          [
+            cleanCode,
+            String(name).trim(),
+            department,
+            role_title,
+            resolvedRole,
+            login_enabled ? 1 : 0,
+            v5.shift_start,
+            v5.shift_end,
+            avatar_color,
+            phone,
+            nowIso,
+            v5.branch_id,
+            v5.shift_mode,
+            v5.shift_duration_hours,
+            v5.weekly_calendar_json,
+            v5.base_salary,
+            v5.daily_rate,
+            v5.hourly_rate,
+            existing.id,
+          ]
+        );
+      } else {
+        await this.db.execute(
+          `UPDATE employees
+           SET emp_code = ?, name = ?, department = ?, role_title = ?, system_role = ?, login_enabled = ?, shift_start = ?, shift_end = ?, avatar_color = ?, phone = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            cleanCode,
+            String(name).trim(),
+            department,
+            role_title,
+            resolvedRole,
+            login_enabled ? 1 : 0,
+            v5.shift_start,
+            v5.shift_end,
+            avatar_color,
+            phone,
+            nowIso,
+            existing.id,
+          ]
+        );
+      }
 
       const updatedEmp = await this.db.queryOne('SELECT * FROM employees WHERE id = ?', [
         existing.id,
@@ -322,7 +583,7 @@ export class EmployeesController {
       });
 
       await this.realtime.broadcastStoreUpdate('employee_edit');
-      return res.json({ ok: true });
+      return res.json({ ok: true, employee: updatedEmp });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
