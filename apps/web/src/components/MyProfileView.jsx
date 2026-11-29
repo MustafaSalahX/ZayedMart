@@ -365,7 +365,7 @@ function resolveDayApproverAndCctv(day) {
 export default function MyProfileView({
   authUser,
   myProfile,
-  permissions: permissionsProp = null,
+  permissions: permissionsProp = [],
   inspectEmployeeId = null,
   onClearInspect = null,
   onUserUpdated,
@@ -375,15 +375,17 @@ export default function MyProfileView({
   const isInspecting = Boolean(inspectEmployeeId);
   const role = authUser?.role || '';
   const permissions = useMemo(() => {
-    if (Array.isArray(permissionsProp)) return permissionsProp;
+    if (Array.isArray(permissionsProp) && permissionsProp.length > 0) return permissionsProp;
+    if (Array.isArray(authUser?.permissions) && authUser.permissions.length > 0) {
+      return authUser.permissions;
+    }
     const cachedPerms = getCachedAuthSession()?.permissions;
-    if (Array.isArray(cachedPerms) && cachedPerms.length > 0) return cachedPerms;
-    return Array.isArray(authUser?.permissions) ? authUser.permissions : [];
+    return Array.isArray(cachedPerms) ? cachedPerms : [];
   }, [permissionsProp, authUser?.permissions]);
   const canEditSelf =
     !isInspecting &&
     (role === 'owner' ||
-      (permissions.length === 0 && !Array.isArray(permissionsProp)) ||
+      permissions.length === 0 ||
       hasPermission(permissions, role, 'profile:edit_self'));
   const canManageUsers = !isInspecting && hasPermission(permissions, role, 'users:manage');
 
