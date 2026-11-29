@@ -1269,8 +1269,8 @@ describe('ZayedMart NestJS API + Global Walkie-Talkie + Zero-Conflict Sync E2E',
     for (const nonKioskRole of [
       'manager',
       'supervisor',
-      'cctv',
-      'security',
+      'hr',
+      'accountant',
       'cashier',
       'hall',
       'warehouse',
@@ -1285,6 +1285,24 @@ describe('ZayedMart NestJS API + Global Walkie-Talkie + Zero-Conflict Sync E2E',
         policies[nonKioskRole].includes('attendance:kiosk'),
         false,
         `${nonKioskRole} must not have attendance:kiosk`
+      );
+    }
+
+    for (const kioskCapableRole of ['security', 'cctv']) {
+      assert.equal(
+        policies[kioskCapableRole].includes('attendance:self'),
+        false,
+        `${kioskCapableRole} must not have attendance:self`
+      );
+      assert.equal(
+        policies[kioskCapableRole].includes('attendance:kiosk'),
+        true,
+        `${kioskCapableRole} must have attendance:kiosk`
+      );
+      assert.equal(
+        policies[kioskCapableRole].includes('attendance:requests_approve'),
+        true,
+        `${kioskCapableRole} must have attendance:requests_approve`
       );
     }
 
