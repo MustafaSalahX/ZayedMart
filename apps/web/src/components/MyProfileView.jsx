@@ -38,6 +38,7 @@ import {
   GroupedRow,
   Icon,
   RoleAvatar,
+  SectionHeader,
   SkeletonKpiStrip,
   SkeletonList,
   StatusDot,
