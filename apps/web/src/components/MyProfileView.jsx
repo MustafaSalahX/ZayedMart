@@ -11,6 +11,7 @@ import {
   fetchMyProfile,
   fetchMySessions,
   formatShiftDurationArabicClient,
+  getCachedAuthSession,
   hasPermission,
   normalizeDigitsClient,
   revokeMyOtherSessions,
@@ -364,6 +365,7 @@ function resolveDayApproverAndCctv(day) {
 export default function MyProfileView({
   authUser,
   myProfile,
+  permissions: permissionsProp = [],
   inspectEmployeeId = null,
   onClearInspect = null,
   onUserUpdated,
@@ -372,7 +374,14 @@ export default function MyProfileView({
 }) {
   const isInspecting = Boolean(inspectEmployeeId);
   const role = authUser?.role || '';
-  const permissions = authUser?.permissions || [];
+  const permissions = useMemo(() => {
+    if (Array.isArray(permissionsProp) && permissionsProp.length > 0) return permissionsProp;
+    if (Array.isArray(authUser?.permissions) && authUser.permissions.length > 0) {
+      return authUser.permissions;
+    }
+    const cachedPerms = getCachedAuthSession()?.permissions;
+    return Array.isArray(cachedPerms) ? cachedPerms : [];
+  }, [permissionsProp, authUser?.permissions]);
   const canEditSelf =
     !isInspecting &&
     (role === 'owner' ||
