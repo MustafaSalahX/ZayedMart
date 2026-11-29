@@ -1,11 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { postActionWithOfflineSupport } from '../lib/api.js';
+import {
+  getAuthToken,
+  normalizeDigitsClient,
+  postActionWithOfflineSupport,
+  resolveApiUrl,
+  setAuthSession,
+} from '../lib/api.js';
 import { playSuccessChime, speakArabicConfirmation } from '../lib/audio.js';
 import {
+  Badge,
   BottomSheet,
   BrandLogo,
   Button,
-  ConfirmSheet,
   EmptyState,
   FilterChipRail,
   Icon,
@@ -14,9 +20,67 @@ import {
   StatusDot,
 } from './ui/index.js';
 
+const KioskEmployeeCard = React.memo(function KioskEmployeeCard({ emp, onSelect }) {
+  const statusTone =
+    emp.currentStatus === 'present'
+      ? 'success'
+      : emp.currentStatus === 'on_break'
+      ? 'warning'
+      : emp.currentStatus === 'checked_out'
+      ? 'danger'
+      : 'neutral';
+
+  const statusText =
+    emp.currentStatus === 'present'
+      ? 'حاضر'
+      : emp.currentStatus === 'on_break'
+      ? 'في بريك'
+      : emp.currentStatus === 'checked_out'
+      ? emp.nextCheckInAvailability?.canCheckIn
+        ? 'شفت جديد'
+        : `منصرف · يفتح ${
+            emp.nextCheckInAvailability?.windowOpenTimeStr || emp.shift_start || '08:00'
+          }`
+      : 'تسجيل حضور';
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(emp)}
+      className="min-h-[140px] rounded-[var(--g-radius-card)] bg-[#FFFFFF] border border-[#E5ECE7] hover:border-[#22A05B] p-4 sm:p-5 flex flex-col items-center text-center gap-2.5 transition-[transform,border-color] duration-150 active:scale-[0.985] cursor-pointer"
+    >
+      <RoleAvatar
+        src={emp.avatar_url}
+        name={emp.name}
+        role={emp.system_role}
+        color={emp.avatar_color || '#22A05B'}
+        preset={emp.avatar_preset || 'initials_gradient'}
+        size="lg"
+        shape="squircle"
+        online={emp.currentStatus === 'present'}
+      />
+      <div className="min-w-0 w-full">
+        <div className="font-bold text-sm sm:text-base text-[#111827] leading-snug truncate">
+          {emp.name}
+        </div>
+        <div className="text-xs text-[#526058] mt-0.5 truncate">
+          {emp.department} · <span className="num-ltr">#{emp.emp_code}</span>
+        </div>
+        {(emp.shift_mode === 'shift_24h' || emp.shiftDurationHours === 24) && (
+          <div className="mt-1">
+            <Badge tone="purple">24 ساعة</Badge>
+          </div>
+        )}
+      </div>
+      <StatusDot tone={statusTone} label={statusText} tintedText />
+    </button>
+  );
+});
+
 /**
  * Bright-Daylight Worker Kiosk Attendance Terminal (`KioskLockView`):
- * Locked to `data-theme="classic" data-mode="light" data-kiosk="true"` for wall-tablet glare resistance.
+ * Locked to `data-theme="zayed-fresh" data-mode="light" data-kiosk="true"` for wall-tablet glare resistance,
+ * with Quick PIN / Password Unlock BottomSheet for instant Security/Manager return.
  */
 export default function KioskLockView({
   storeName = 'زايد مارت',
@@ -24,14 +88,21 @@ export default function KioskLockView({
   onOpenQrModal,
   onRefresh,
   onExitKiosk,
+  onUnlockToUser,
 }) {
   const [selectedDept, setSelectedDept] = useState('الكل');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedEmp, setSelectedEmp] = useState(null);
   const [successBanner, setSuccessBanner] = useState(null);
   const [errorBanner, setErrorBanner] = useState('');
-  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const [unlockSheetOpen, setUnlockSheetOpen] = useState(false);
+  const [unlockPin, setUnlockPin] = useState('');
+  const [showUnlockPin, setShowUnlockPin] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
+
   const successTimerRef = useRef(null);
   const errorTimerRef = useRef(null);
 
@@ -102,7 +173,7 @@ export default function KioskLockView({
         tone:
           actionType === 'check_out'
             ? 'bg-danger-solid text-on-danger'
-            : 'bg-success-solid text-on-success',
+            : 'bg-[#22A05B] text-white',
       });
       if (successTimerRef.current) clearTimeout(successTimerRef.current);
       successTimerRef.current = setTimeout(() => setSuccessBanner(null), 2600);
@@ -116,23 +187,79 @@ export default function KioskLockView({
     }
   }
 
+  function openUnlockSheet() {
+    setUnlockPin('');
+    setUnlockError('');
+    setShowUnlockPin(false);
+    setUnlockSheetOpen(true);
+  }
+
+  async function handleUnlockSubmit(e) {
+    e?.preventDefault?.();
+    if (unlocking) return;
+    const cleanPin = normalizeDigitsClient(unlockPin).trim();
+    if (!cleanPin) {
+      setUnlockError('يرجى إدخال كلمة المرور أو الرمز');
+      return;
+    }
+
+    setUnlocking(true);
+    setUnlockError('');
+    try {
+      const token = getAuthToken();
+      const res = await fetch(resolveApiUrl('/api/auth/unlock-from-kiosk'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ password: cleanPin }),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      const json = contentType.includes('application/json') ? await res.json() : {};
+
+      if (!res.ok || !json?.ok) {
+        setUnlockError(json?.error || 'تعذر إلغاء قفل وضع الكشك');
+        return;
+      }
+
+      if (json.token && json.user) {
+        setAuthSession(json.token, json.user, json.permissions || []);
+      }
+      playSuccessChime('in');
+      setUnlockSheetOpen(false);
+      setUnlockPin('');
+      if (onUnlockToUser) {
+        onUnlockToUser(json);
+      } else {
+        onRefresh?.();
+      }
+    } catch {
+      setUnlockError('تعذر الاتصال بالخادم — يمكنك استخدام تسجيل خروج كامل');
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
   return (
     <div
-      data-theme="classic"
+      data-theme="zayed-fresh"
       data-mode="light"
       data-kiosk="true"
-      className="min-h-[100dvh] bg-canvas text-ink flex flex-col pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
+      className="min-h-[100dvh] bg-[#FFFFFF] text-[#111827] flex flex-col pt-[var(--safe-top)] pb-[var(--safe-bottom)]"
     >
-      <div className="google-brand-bar" />
-
       <div className="p-3 sm:p-6 flex flex-col gap-4 max-w-7xl w-full mx-auto">
         {/* Top Kiosk Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-line">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E5ECE7]">
           <div className="flex items-center gap-3 min-w-0">
             <BrandLogo alt={storeName || 'زايد مارت'} size="md" />
-            <h1 className="text-lg sm:text-xl font-bold text-ink m-0 truncate">
-              حضور {storeName}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-extrabold text-[#11442B] m-0 truncate">
+                حضور {storeName}
+              </h1>
+              <span className="text-xs font-medium text-[#526058]">بوابة كشك العمال السريعة</span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -142,7 +269,7 @@ export default function KioskLockView({
               icon="qr_code_scanner"
               iconFilled
               onClick={() => onOpenQrModal?.('scan')}
-              className="flex-1 sm:flex-none"
+              className="flex-1 sm:flex-none min-h-[48px] bg-[#22A05B] hover:bg-[#1B874B] text-white"
             >
               QR / رمز سريع
             </Button>
@@ -151,7 +278,8 @@ export default function KioskLockView({
               variant="secondary"
               size="lg"
               icon="lock_open"
-              onClick={() => setConfirmExitOpen(true)}
+              onClick={openUnlockSheet}
+              className="min-h-[48px]"
             >
               خروج
             </Button>
@@ -205,56 +333,9 @@ export default function KioskLockView({
           />
         ) : (
           <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
-            {list.map((emp) => {
-              const statusTone =
-                emp.currentStatus === 'present'
-                  ? 'success'
-                  : emp.currentStatus === 'on_break'
-                  ? 'warning'
-                  : emp.currentStatus === 'checked_out'
-                  ? 'danger'
-                  : 'neutral';
-
-              const statusText =
-                emp.currentStatus === 'present'
-                  ? 'حاضر'
-                  : emp.currentStatus === 'on_break'
-                  ? 'في بريك'
-                  : emp.currentStatus === 'checked_out'
-                  ? emp.nextCheckInAvailability?.canCheckIn
-                    ? 'شفت جديد'
-                    : `منصرف · يفتح ${emp.nextCheckInAvailability?.windowOpenTimeStr || emp.shift_start || '08:00'}`
-                  : 'تسجيل حضور';
-
-              return (
-                <button
-                  key={emp.id}
-                  type="button"
-                  onClick={() => setSelectedEmp(emp)}
-                  className="g-card g-card-interactive p-4 sm:p-5 flex flex-col items-center text-center gap-2.5"
-                >
-                  <RoleAvatar
-                    src={emp.avatar_url}
-                    name={emp.name}
-                    role={emp.system_role}
-                    color={emp.avatar_color}
-                    preset={emp.avatar_preset || 'initials_gradient'}
-                    size="lg"
-                    shape="squircle"
-                    online={emp.currentStatus === 'present'}
-                  />
-                  <div className="min-w-0 w-full">
-                    <div className="font-semibold text-sm sm:text-base text-ink leading-snug truncate">
-                      {emp.name}
-                    </div>
-                    <div className="text-xs text-ink-muted mt-0.5 truncate">
-                      {emp.department} · <span className="num-ltr">#{emp.emp_code}</span>
-                    </div>
-                  </div>
-                  <StatusDot tone={statusTone} label={statusText} tintedText />
-                </button>
-              );
-            })}
+            {list.map((emp) => (
+              <KioskEmployeeCard key={emp.id} emp={emp} onSelect={setSelectedEmp} />
+            ))}
           </div>
         )}
       </div>
@@ -275,6 +356,7 @@ export default function KioskLockView({
             fullWidth
             disabled={submitting}
             onClick={() => setSelectedEmp(null)}
+            className="min-h-[48px]"
           >
             رجوع
           </Button>
@@ -287,7 +369,7 @@ export default function KioskLockView({
                 src={selectedEmp.avatar_url}
                 name={selectedEmp.name}
                 role={selectedEmp.system_role}
-                color={selectedEmp.avatar_color}
+                color={selectedEmp.avatar_color || '#22A05B'}
                 preset={selectedEmp.avatar_preset || 'initials_gradient'}
                 size="xl"
                 shape="squircle"
@@ -298,14 +380,14 @@ export default function KioskLockView({
             <div className="grid grid-cols-1 gap-3">
               {(!selectedEmp.currentStatus || selectedEmp.currentStatus === 'absent') && (
                 <Button
-                  variant="success"
+                  variant="primary"
                   size="lg"
                   fullWidth
                   icon="how_to_reg"
                   iconFilled
                   loading={submitting}
                   onClick={() => recordKioskAction(selectedEmp, 'check_in')}
-                  className="min-h-[60px] text-lg"
+                  className="min-h-[60px] text-lg bg-[#22A05B] hover:bg-[#1B874B] text-white"
                 >
                   تسجيل حضور
                 </Button>
@@ -356,7 +438,7 @@ export default function KioskLockView({
                     iconFilled
                     loading={submitting}
                     onClick={() => recordKioskAction(selectedEmp, 'break_end')}
-                    className="min-h-[60px] text-lg"
+                    className="min-h-[60px] text-lg bg-[#22A05B] hover:bg-[#1B874B] text-white"
                   >
                     عودة من البريك
                   </Button>
@@ -379,14 +461,14 @@ export default function KioskLockView({
                 <>
                   {selectedEmp.nextCheckInAvailability?.canCheckIn ? (
                     <Button
-                      variant="success"
+                      variant="primary"
                       size="lg"
                       fullWidth
                       icon="how_to_reg"
                       iconFilled
                       loading={submitting}
                       onClick={() => recordKioskAction(selectedEmp, 'check_in')}
-                      className="min-h-[60px] text-lg"
+                      className="min-h-[60px] text-lg bg-[#22A05B] hover:bg-[#1B874B] text-white"
                     >
                       حضور الشفت الجديد
                     </Button>
@@ -410,19 +492,100 @@ export default function KioskLockView({
         )}
       </BottomSheet>
 
-      {/* Confirm Exit Kiosk Mode Sheet */}
-      <ConfirmSheet
-        open={confirmExitOpen}
-        onClose={() => setConfirmExitOpen(false)}
-        onConfirm={() => {
-          setConfirmExitOpen(false);
-          onExitKiosk?.();
-        }}
-        tone="warning"
-        title="الخروج من وضع الكشك"
-        description="العودة إلى شاشة تسجيل الدخول؟"
-        confirmLabel="خروج"
-      />
+      {/* Quick PIN / Password Unlock BottomSheet */}
+      <BottomSheet
+        open={unlockSheetOpen}
+        onClose={unlocking ? undefined : () => setUnlockSheetOpen(false)}
+        title="فتح وضع الكشك والعودة للجلسة"
+        subtitle="أدخل كلمة مرور الأمن أو الكاميرات أو الإدارة للعودة المباشرة"
+        maxWidth="max-w-md"
+        footer={
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="lg"
+                fullWidth
+                disabled={unlocking}
+                onClick={() => setUnlockSheetOpen(false)}
+                className="min-h-[48px]"
+              >
+                إلغاء
+              </Button>
+              <Button
+                variant="primary"
+                size="lg"
+                fullWidth
+                icon="lock_open"
+                iconFilled
+                loading={unlocking}
+                onClick={handleUnlockSubmit}
+                className="min-h-[48px] bg-[#22A05B] hover:bg-[#1B874B] text-white"
+              >
+                فتح والعودة
+              </Button>
+            </div>
+            {onExitKiosk && (
+              <button
+                type="button"
+                disabled={unlocking}
+                onClick={() => {
+                  setUnlockSheetOpen(false);
+                  onExitKiosk?.();
+                }}
+                className="w-full min-h-[44px] text-xs font-semibold text-ink-muted hover:text-danger bg-transparent border-0 cursor-pointer underline"
+              >
+                تسجيل خروج كامل
+              </button>
+            )}
+          </div>
+        }
+      >
+        <form onSubmit={handleUnlockSubmit} className="space-y-3 py-1">
+          <div>
+            <label
+              htmlFor="kiosk-unlock-password"
+              className="block text-xs font-semibold text-ink-muted mb-1.5"
+            >
+              كلمة المرور أو الرمز السريع
+            </label>
+            <div className="relative flex items-center">
+              <input
+                id="kiosk-unlock-password"
+                type={showUnlockPin ? 'text' : 'password'}
+                value={unlockPin}
+                onChange={(e) => {
+                  setUnlockPin(e.target.value);
+                  if (unlockError) setUnlockError('');
+                }}
+                placeholder="••••"
+                autoFocus
+                autoComplete="current-password"
+                dir="ltr"
+                className="g-input num-ltr min-h-[48px] pe-12 text-lg font-bold tracking-wider"
+              />
+              <button
+                type="button"
+                aria-label={showUnlockPin ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                onClick={() => setShowUnlockPin((prev) => !prev)}
+                className="absolute end-1 w-11 h-11 rounded-[var(--g-radius-btn)] bg-transparent text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer border-0"
+              >
+                <Icon name={showUnlockPin ? 'visibility_off' : 'visibility'} size={20} />
+              </button>
+            </div>
+          </div>
+
+          {unlockError && (
+            <div
+              role="alert"
+              className="p-3 rounded-[var(--g-radius-md)] bg-danger-bg border border-[var(--g-red-border)] text-danger text-xs font-semibold flex items-center gap-2"
+            >
+              <Icon name="error_outline" size={16} />
+              <span>{unlockError}</span>
+            </div>
+          )}
+        </form>
+      </BottomSheet>
 
       {/* Full-Screen Confirmation Overlay */}
       {successBanner && (

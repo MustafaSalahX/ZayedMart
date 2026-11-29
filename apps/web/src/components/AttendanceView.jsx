@@ -1,7 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_TIMEZONE, getZonedParts } from '@zayed-mart/shared';
+import MyAttendanceView from './MyAttendanceView.jsx';
 import ProofUploader from './ProofUploader.jsx';
+import SecurityRequestsQueue from './SecurityRequestsQueue.jsx';
 import VoiceMicButton from './VoiceMicButton.jsx';
 import {
+  Badge,
   BottomSheet,
   Button,
   CockpitMetricStrip,
@@ -14,6 +18,7 @@ import {
   RoleAvatar,
   SearchFilterBar,
   SectionHeader,
+  SegmentedControl,
   SkeletonKpiStrip,
   SkeletonList,
   StatusDot,
@@ -29,6 +34,7 @@ import { useThemeArchitecture } from '../lib/themeContext.jsx';
 import {
   postActionWithOfflineSupport,
   apiRequest,
+  lockDeviceToKiosk,
   verifyAttendanceLog,
   computeShiftDurationHoursClient,
   formatShiftDurationArabicClient,
@@ -76,8 +82,106 @@ function extractLocalHHMM(isoString) {
   if (!isoString) return '';
   const d = new Date(isoString);
   if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return getZonedParts(d, DEFAULT_TIMEZONE).hhmm;
 }
+
+function getShiftModeBadgeMeta(emp) {
+  if (!emp) return null;
+  if (emp.shift_mode === 'shift_24h' || Number(emp.shiftDurationHours) === 24) {
+    return { label: '24 ساعة', tone: 'purple' };
+  }
+  if (emp.shift_mode === 'night_cross_day' || emp.isCrossDayShift) {
+    return { label: 'شفت ليلي', tone: 'accent' };
+  }
+  if (emp.shift_mode === 'flexible') {
+    return { label: 'مرن', tone: 'neutral' };
+  }
+  return null;
+}
+
+const AttendanceEmployeeRow = React.memo(function AttendanceEmployeeRow({
+  emp,
+  row,
+  onOpenModal,
+  actionsNode,
+}) {
+  const shiftBadge = getShiftModeBadgeMeta(emp);
+
+  return (
+    <div
+      className={`min-h-[60px] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+        row.isSelfCard ? 'bg-surface-tint' : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onOpenModal(emp)}
+        className="flex items-center gap-3 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer"
+      >
+        <RoleAvatar
+          src={emp.avatar_url || ''}
+          name={emp.name}
+          role={emp.system_role || ''}
+          color={emp.avatar_color || ''}
+          preset={emp.avatar_preset || 'initials_gradient'}
+          size="sm"
+          shape="circle"
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <span className="text-sm font-semibold text-ink truncate">
+              {emp.name}
+            </span>
+            <StatusDot
+              tone={row.dotTone}
+              label={row.dotLabel}
+              tintedText={row.dotTone === 'danger' || row.dotTone === 'warning'}
+            />
+            {row.isAutoClosed && (
+              <Badge tone="accent">إغلاق تلقائي</Badge>
+            )}
+            {shiftBadge && (
+              <Badge tone={shiftBadge.tone}>{shiftBadge.label}</Badge>
+            )}
+            {row.cctvStatus === 'confirmed' && (
+              <Icon
+                name="verified"
+                size={14}
+                filled
+                className="text-success shrink-0"
+                ariaLabel="مؤكد بالكاميرا"
+              />
+            )}
+          </div>
+
+          <div className="text-xs text-ink-muted truncate num-ltr mt-0.5">
+            {row.metaParts.join(' · ')}
+            {emp.lateMinutes > 0 && (
+              <span className="text-warning font-medium">
+                {' '}
+                · تأخير {emp.lateMinutes}د
+              </span>
+            )}
+            {row.cctvStatus === 'mismatch' && (
+              <span className="text-danger font-medium"> · تعارض كاميرا</span>
+            )}
+            {row.breakExceeded && (
+              <span className="text-danger font-medium">
+                {' '}
+                · تجاوز +{row.breakMins - row.empAllowedBreak}د
+              </span>
+            )}
+          </div>
+        </div>
+      </button>
+
+      <div className="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
+        {actionsNode}
+      </div>
+    </div>
+  );
+});
 
 const CCTV_NOTE_PRESETS = [
   'حضر في الموعد وظاهر على DVR',
@@ -108,10 +212,10 @@ const ACTION_META = {
 };
 
 /**
- * Detoxed Attendance & Shift Control View (`الحضور`).
- * Zero read-only promo box, `<CockpitMetricStrip />`, hairline `<GroupedList>` employee rows
- * (max 1 StatusDot + 1 quiet meta line + primary action + tap for Details Sheet),
- * and clean chronological `<GroupedList>` logs.
+ * Attendance & Security Gate Control View (`الحضور` / `بوابة الأمن`):
+ * - Auto-renders `<MyAttendanceView />` for self-request employees without gate read/write access.
+ * - Includes 1-tap `فتح وضع الكشك` + `QR / رمز سريع`, live `<SecurityRequestsQueue />`,
+ *   4 crisp status pills (`حاضر / في بريك / متأخر / غائب`), and `React.memo` employee rows.
  */
 export default function AttendanceView({
   employees = [],
@@ -133,6 +237,10 @@ export default function AttendanceView({
   canExport = false,
   canManageStaff = false,
   canManageRecords = false,
+  canLockToKiosk,
+  canApproveRequests,
+  onLockToKiosk,
+  onOpenMyProfile,
   onJumpToRealData,
   voiceConfirmEnabled = true,
   onOpenQrModal,
@@ -143,6 +251,8 @@ export default function AttendanceView({
 }) {
   const arch = useThemeArchitecture();
   const isMinimalTable = arch.id === 'minimal';
+  const [gateTab, setGateTab] = useState('gate');
+  const [lockingKiosk, setLockingKiosk] = useState(false);
   const [, setTick] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDept, setSelectedDept] = useState('الكل');
@@ -179,7 +289,41 @@ export default function AttendanceView({
   const cardsSectionRef = useRef(null);
   const canCallPhone = CALL_ALLOWED_ROLES.has(actorRole) || canReadLogs;
   const isOwner = actorRole === 'owner';
+  const resolvedCanLockToKiosk =
+    canLockToKiosk !== undefined
+      ? Boolean(canLockToKiosk)
+      : Boolean(
+          canWrite || ['owner', 'manager', 'supervisor', 'security', 'cctv'].includes(actorRole)
+        );
+  const resolvedCanApproveRequests =
+    canApproveRequests !== undefined
+      ? Boolean(canApproveRequests)
+      : Boolean(
+          canVerify ||
+            canWrite ||
+            ['owner', 'manager', 'supervisor', 'security', 'cctv', 'hr'].includes(actorRole)
+        );
+  const canSeeGate = Boolean(canWrite || canReadLogs);
   void canSelfAttendance;
+  void onOpenMyProfile;
+
+  const handleKioskLaunch = useCallback(async () => {
+    if (lockingKiosk) return;
+    if (onLockToKiosk) {
+      onLockToKiosk();
+      return;
+    }
+    setLockingKiosk(true);
+    try {
+      await lockDeviceToKiosk();
+      onToast?.('تم تفعيل وضع الكشك');
+      onRefresh?.();
+    } catch (err) {
+      onToast?.(err?.message || 'تعذر تفعيل وضع الكشك', 'error');
+    } finally {
+      setLockingKiosk(false);
+    }
+  }, [lockingKiosk, onLockToKiosk, onRefresh, onToast]);
 
   const resolvedActiveEmployee = useMemo(() => {
     if (!activeEmployee) return null;
@@ -267,12 +411,24 @@ export default function AttendanceView({
     [employees, empCctvLogFlags]
   );
 
+  const autoClosedByEmpId = useMemo(() => {
+    const map = new Map();
+    for (const log of attendanceLogs) {
+      if (!log?.employee_id) continue;
+      if (Number(log.auto_closed) === 1 && !map.has(log.employee_id)) {
+        map.set(log.employee_id, true);
+      }
+    }
+    return map;
+  }, [attendanceLogs]);
+
   const filteredEmployees = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return employees.filter((emp) => {
       if (selectedDept !== 'الكل' && emp.department !== selectedDept) return false;
       if (statusFilter === 'present' && emp.currentStatus !== 'present') return false;
       if (statusFilter === 'on_break' && emp.currentStatus !== 'on_break') return false;
+      if (statusFilter === 'late' && !((emp.lateMinutes || 0) > 0)) return false;
       if (statusFilter === 'absent' && emp.currentStatus !== 'absent') return false;
       if (statusFilter === 'checked_out' && emp.currentStatus !== 'checked_out') return false;
       if (statusFilter === 'scheduled_off' && !(emp.isScheduledOff && !emp.workedOnDayOff))
@@ -323,13 +479,20 @@ export default function AttendanceView({
     () => employees.filter((e) => e.currentStatus === 'checked_out').length,
     [employees]
   );
+  const lateCount = useMemo(
+    () => employees.filter((e) => (e.lateMinutes || 0) > 0).length,
+    [employees]
+  );
+  const absentCount = useMemo(
+    () => employees.filter((e) => e.currentStatus === 'absent').length,
+    [employees]
+  );
 
   const attendanceExportData = useMemo(() => {
-    const absentCount = Math.max(
+    const computedAbsentCount = Math.max(
       0,
       employees.length - presentCount - onBreakCount - checkedOutCount
     );
-    const lateCount = employees.filter((e) => (e.lateMinutes || 0) > 0).length;
     const unverifiedAttendanceCount = attendanceLogs.filter(
       (l) => getLogCctvStatus(l) === 'pending'
     ).length;
@@ -351,7 +514,7 @@ export default function AttendanceView({
         presentCount,
         onBreakCount,
         checkedOutCount,
-        absentCount,
+        absentCount: computedAbsentCount,
         lateCount,
         unverifiedAttendanceCount,
         mismatchAttendanceCount,
@@ -367,17 +530,11 @@ export default function AttendanceView({
     presentCount,
     onBreakCount,
     checkedOutCount,
+    lateCount,
   ]);
 
   const metricItems = useMemo(
     () => [
-      {
-        id: 'all',
-        label: 'الكل',
-        value: employees.length,
-        active: statusFilter === 'all',
-        onClick: () => setStatusFilter('all'),
-      },
       {
         id: 'present',
         label: 'حاضر',
@@ -388,7 +545,7 @@ export default function AttendanceView({
       },
       {
         id: 'on_break',
-        label: 'بريك',
+        label: 'في بريك',
         value: onBreakCount,
         secondary: onBreakCount > 0 ? `حد ${maxBreakMinutes}د` : '',
         dotTone: onBreakCount > 0 ? 'warning' : '',
@@ -396,14 +553,23 @@ export default function AttendanceView({
         onClick: () => setStatusFilter((p) => (p === 'on_break' ? 'all' : 'on_break')),
       },
       {
-        id: 'checked_out',
-        label: 'منصرف',
-        value: checkedOutCount,
-        active: statusFilter === 'checked_out',
-        onClick: () => setStatusFilter((p) => (p === 'checked_out' ? 'all' : 'checked_out')),
+        id: 'late',
+        label: 'متأخر',
+        value: lateCount,
+        dotTone: lateCount > 0 ? 'danger' : '',
+        active: statusFilter === 'late',
+        onClick: () => setStatusFilter((p) => (p === 'late' ? 'all' : 'late')),
+      },
+      {
+        id: 'absent',
+        label: 'غائب',
+        value: absentCount,
+        dotTone: absentCount > 0 ? 'neutral' : '',
+        active: statusFilter === 'absent',
+        onClick: () => setStatusFilter((p) => (p === 'absent' ? 'all' : 'absent')),
       },
     ],
-    [employees.length, presentCount, onBreakCount, checkedOutCount, maxBreakMinutes, statusFilter]
+    [presentCount, onBreakCount, lateCount, absentCount, maxBreakMinutes, statusFilter]
   );
 
   function getBreakElapsedMinutes(emp) {
@@ -724,6 +890,28 @@ export default function AttendanceView({
     }
   }
 
+  if (!canSeeGate) {
+    return (
+      <MyAttendanceView
+        authUser={
+          myProfile
+            ? {
+                ...myProfile,
+                role: actorRole,
+                display_name: myProfile.display_name || actorName,
+              }
+            : { display_name: actorName, role: actorRole }
+        }
+        myProfile={myProfile}
+        employees={employees}
+        attendanceLogs={attendanceLogs}
+        maxBreakMinutes={maxBreakMinutes}
+        onRefresh={onRefresh}
+        onToast={onToast}
+      />
+    );
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -737,6 +925,13 @@ export default function AttendanceView({
     statusFilter !== 'all' || selectedDept !== 'الكل' || searchQuery.trim() !== '';
 
   const secondaryFilterChips = [];
+  if (checkedOutCount > 0) {
+    secondaryFilterChips.push({
+      id: 'checked_out',
+      label: 'منصرف',
+      count: checkedOutCount,
+    });
+  }
   if (canVerify) {
     secondaryFilterChips.push(
       { id: 'pending_cctv', label: 'بانتظار الكاميرا', count: pendingCctvCount },
@@ -772,6 +967,13 @@ export default function AttendanceView({
       emp.nextCheckInAvailability?.windowOpenTimeStr ||
       emp.shift_start ||
       '08:00';
+    const isAutoClosed = Boolean(
+      emp.auto_closed ||
+        emp.autoClosed ||
+        emp.latestAutoClosed ||
+        emp.punctuality_status === 'auto_closed' ||
+        autoClosedByEmpId.get(emp.id)
+    );
 
     const isOffToday =
       emp.currentStatus === 'absent' &&
@@ -817,6 +1019,7 @@ export default function AttendanceView({
       isCardBusy,
       canCheckInAfterCheckout,
       nextWindowTimeStr,
+      isAutoClosed,
       dotTone,
       dotLabel,
       metaParts,
@@ -1028,347 +1231,356 @@ export default function AttendanceView({
 
   return (
     <div className="space-y-5">
-      {/* 1. Borderless Header & Toolbar */}
+      {/* 1. Borderless Header, Gate/Personal Toggle & 1-Tap Kiosk/QR Bar */}
       <div className="space-y-3">
-        <SectionHeader
-          title="الحضور"
-          subtitle={!canWrite ? 'للعرض فقط' : dateKey}
-          actions={
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {canWrite && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <SegmentedControl
+            fullWidthOnMobile
+            value={gateTab}
+            onChange={setGateTab}
+            ariaLabel="اختيار عرض الحضور"
+            options={[
+              { id: 'gate', label: 'بوابة الأمن والحضور', icon: 'local_police' },
+              { id: 'my_attendance', label: 'طلباتي الشخصية', icon: 'how_to_reg' },
+            ]}
+          />
+
+          {gateTab === 'gate' && (
+            <div className="flex items-center gap-2 flex-wrap">
+              {resolvedCanLockToKiosk && (
                 <Button
                   variant="primary"
-                  size="sm"
-                  icon="qr_code_scanner"
-                  onClick={() => onOpenQrModal?.('scan')}
+                  size="lg"
+                  icon="touch_app"
+                  iconFilled
+                  loading={lockingKiosk}
+                  onClick={handleKioskLaunch}
+                  className="min-h-[48px] flex-1 sm:flex-none bg-[#22A05B] hover:bg-[#1B874B] text-white"
                 >
-                  QR
+                  فتح وضع الكشك
                 </Button>
               )}
-
-              {(canPrintCards || canExport || canWrite || canVerify) && (
+              {canWrite && (
                 <Button
-                  variant="secondary"
-                  size="sm"
-                  icon="ios_share"
-                  onClick={() => setExportSheetOpen(true)}
-                  className="md:hidden"
+                  variant={resolvedCanLockToKiosk ? 'secondary' : 'primary'}
+                  size="lg"
+                  icon="qr_code_scanner"
+                  iconFilled
+                  onClick={() => onOpenQrModal?.('scan')}
+                  className="min-h-[48px] flex-1 sm:flex-none"
                 >
-                  تصدير
+                  QR / رمز سريع
                 </Button>
               )}
+            </div>
+          )}
+        </div>
 
-              <div className="hidden md:flex items-center gap-1.5 flex-wrap">
-                {canPrintCards && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon="print"
-                    onClick={() => onOpenQrModal?.('cards')}
-                  >
-                    كروت QR
-                  </Button>
-                )}
-                {(canExport || canWrite || canVerify) && (
-                  <>
+        {gateTab === 'gate' && (
+          <>
+            <SectionHeader
+              title="الحضور"
+              subtitle={!canWrite ? 'للعرض فقط' : dateKey}
+              actions={
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {(canPrintCards || canExport || canWrite || canVerify) && (
                     <Button
                       variant="secondary"
                       size="sm"
-                      icon="table_view"
-                      loading={exportingExcel}
-                      onClick={handleExportAttendanceExcel}
+                      icon="ios_share"
+                      onClick={() => setExportSheetOpen(true)}
+                      className="md:hidden min-h-[44px]"
                     >
-                      Excel
+                      تصدير
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon="content_copy"
-                      onClick={handleCopyAttendanceText}
-                    >
-                      نسخ
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon="share"
-                      onClick={handleShareAttendanceWhatsApp}
-                    >
-                      واتساب
-                    </Button>
-                  </>
-                )}
-              </div>
-            </div>
-          }
-        />
+                  )}
 
-        <SearchFilterBar
-          value={searchQuery}
-          onChange={setSearchQuery}
-          placeholder="بحث بالاسم أو القسم..."
-        />
-      </div>
-
-      {/* 2. Adaptive 4-Metric Cockpit Strip */}
-      <CockpitMetricStrip items={metricItems} columns={4} />
-
-      {/* 3. Filters */}
-      <div className="space-y-2">
-        {secondaryFilterChips.length > 0 && (
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <FilterChipRail
-              items={secondaryFilterChips}
-              activeId={statusFilter}
-              onSelect={(id) => setStatusFilter((prev) => (prev === id ? 'all' : id))}
-            />
-            {hasAnyActiveFilter && (
-              <button
-                type="button"
-                onClick={() => {
-                  setStatusFilter('all');
-                  setSelectedDept('الكل');
-                  setSearchQuery('');
-                }}
-                className="text-xs font-medium text-primary hover:underline cursor-pointer min-h-[36px] px-1"
-              >
-                إعادة ضبط
-              </button>
-            )}
-          </div>
-        )}
-
-        <FilterChipRail
-          items={departmentChipItems}
-          activeId={selectedDept}
-          onSelect={setSelectedDept}
-        />
-      </div>
-
-      {/* 4. Detoxed Hairline Employee List */}
-      <div ref={cardsSectionRef} className="scroll-mt-24">
-        {employees.length === 0 ? (
-          <EmptyState
-            title="لا يوجد موظفون"
-            actionLabel={canManageStaff ? 'إضافة موظف' : ''}
-            actionIcon="add"
-            onAction={canManageStaff ? () => onJumpToRealData?.('staff') : undefined}
-          />
-        ) : filteredEmployees.length === 0 ? (
-          <EmptyState
-            compact
-            title="لا توجد نتائج مطابقة"
-            actionLabel={hasAnyActiveFilter ? 'عرض الكل' : ''}
-            onAction={
-              hasAnyActiveFilter
-                ? () => {
-                    setStatusFilter('all');
-                    setSelectedDept('الكل');
-                    setSearchQuery('');
-                  }
-                : undefined
-            }
-          />
-        ) : (
-          <>
-            {isMinimalTable && (
-              <div className="hidden md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead className="min-w-[200px]">الموظف</TableHead>
-                      <TableHead>القسم والشفت</TableHead>
-                      <TableHead>الحالة</TableHead>
-                      <TableHead>الوقت والمدة</TableHead>
-                      <TableHead>الكاميرا</TableHead>
-                      <TableHead className="text-end">إجراءات</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredEmployees.map((emp) => {
-                      const row = getEmployeeRowState(emp);
-                      const shiftLabel =
-                        emp.shiftDurationLabel ||
-                        formatShiftDurationArabicClient(
-                          emp.shiftDurationHours ||
-                            computeShiftDurationHoursClient(emp.shift_start, emp.shift_end)
-                        );
-                      const punchStr = emp.checkInTime
-                        ? emp.checkOutTime
-                          ? `${extractLocalHHMM(emp.checkInTime)} – ${extractLocalHHMM(emp.checkOutTime)}`
-                          : extractLocalHHMM(emp.checkInTime)
-                        : '—';
-
-                      return (
-                        <TableRow
-                          key={emp.id}
-                          className={row.isSelfCard ? 'bg-surface-tint' : undefined}
-                        >
-                          <TableCell>
-                            <button
-                              type="button"
-                              onClick={() => openEmployeeModal(emp)}
-                              className="flex items-center gap-2.5 min-w-0 text-start bg-transparent border-0 p-0 cursor-pointer group"
-                            >
-                              <RoleAvatar
-                                src={emp.avatar_url || ''}
-                                name={emp.name}
-                                role={emp.system_role || ''}
-                                color={emp.avatar_color || ''}
-                                preset="initials_gradient"
-                                size="sm"
-                                shape="circle"
-                              />
-                              <div className="min-w-0">
-                                <div className="text-sm font-semibold text-ink truncate group-hover:underline">
-                                  {emp.name}
-                                </div>
-                                {isOwner && emp.emp_code && (
-                                  <div className="num-ltr text-xs text-ink-muted">
-                                    #{emp.emp_code}
-                                  </div>
-                                )}
-                              </div>
-                            </button>
-                          </TableCell>
-                          <TableCell>
-                            <div className="text-sm text-ink truncate">
-                              {emp.department || '—'}
-                            </div>
-                            <div className="num-ltr text-xs text-ink-muted">
-                              {emp.shift_start || '08:00'}–{emp.shift_end || '20:00'}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex flex-col gap-0.5">
-                              <StatusDot
-                                tone={row.dotTone}
-                                label={row.dotLabel}
-                                tintedText={row.dotTone === 'danger' || row.dotTone === 'warning'}
-                              />
-                              {emp.lateMinutes > 0 && (
-                                <span className="num-ltr text-xs text-warning font-medium">
-                                  تأخير {emp.lateMinutes}د
-                                </span>
-                              )}
-                              {row.breakExceeded && (
-                                <span className="num-ltr text-xs text-danger font-medium">
-                                  تجاوز +{row.breakMins - row.empAllowedBreak}د
-                                </span>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div className="num-ltr text-sm font-medium text-ink">
-                              {punchStr}
-                            </div>
-                            <div className="num-ltr text-xs text-ink-muted">
-                              {emp.totalBreakMinutes > 0
-                                ? `بريك ${emp.totalBreakMinutes}د`
-                                : shiftLabel}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            {renderCctvStatusCell(
-                              row.cctvStatus,
-                              row.cctvStatus !== 'none' ? emp.latestCctvObservedTime || '' : ''
-                            )}
-                          </TableCell>
-                          <TableCell className="text-end">
-                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                              {renderEmployeeActions(emp, row)}
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-
-            <div className={isMinimalTable ? 'md:hidden' : undefined}>
-              <GroupedList>
-                {filteredEmployees.map((emp) => {
-                  const row = getEmployeeRowState(emp);
-
-                  return (
-                    <div
-                      key={emp.id}
-                      className={`min-h-[60px] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
-                        row.isSelfCard ? 'bg-surface-tint' : ''
-                      }`}
-                    >
-                      {/* Tappable Employee Info -> Details Sheet */}
-                      <button
-                        type="button"
-                        onClick={() => openEmployeeModal(emp)}
-                        className="flex items-center gap-3 min-w-0 flex-1 text-start bg-transparent border-0 p-0 cursor-pointer"
+                  <div className="hidden md:flex items-center gap-1.5 flex-wrap">
+                    {canPrintCards && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        icon="print"
+                        onClick={() => onOpenQrModal?.('cards')}
                       >
-                        <RoleAvatar
-                          src={emp.avatar_url || ''}
-                          name={emp.name}
-                          role={emp.system_role || ''}
-                          color={emp.avatar_color || ''}
-                          preset="initials_gradient"
+                        كروت QR
+                      </Button>
+                    )}
+                    {(canExport || canWrite || canVerify) && (
+                      <>
+                        <Button
+                          variant="secondary"
                           size="sm"
-                          shape="circle"
-                        />
+                          icon="table_view"
+                          loading={exportingExcel}
+                          onClick={handleExportAttendanceExcel}
+                        >
+                          Excel
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="content_copy"
+                          onClick={handleCopyAttendanceText}
+                        >
+                          نسخ
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon="share"
+                          onClick={handleShareAttendanceWhatsApp}
+                        >
+                          واتساب
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              }
+            />
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 flex-wrap min-w-0">
-                            <span className="text-sm font-semibold text-ink truncate">
-                              {emp.name}
-                            </span>
-                            <StatusDot
-                              tone={row.dotTone}
-                              label={row.dotLabel}
-                              tintedText={row.dotTone === 'danger' || row.dotTone === 'warning'}
-                            />
-                            {row.cctvStatus === 'confirmed' && (
-                              <Icon
-                                name="verified"
-                                size={14}
-                                filled
-                                className="text-success shrink-0"
-                                ariaLabel="مؤكد بالكاميرا"
-                              />
-                            )}
-                          </div>
-
-                          <div className="text-xs text-ink-muted truncate num-ltr mt-0.5">
-                            {row.metaParts.join(' · ')}
-                            {emp.lateMinutes > 0 && (
-                              <span className="text-warning font-medium">
-                                {' '}
-                                · تأخير {emp.lateMinutes}د
-                              </span>
-                            )}
-                            {row.cctvStatus === 'mismatch' && (
-                              <span className="text-danger font-medium"> · تعارض كاميرا</span>
-                            )}
-                            {row.breakExceeded && (
-                              <span className="text-danger font-medium">
-                                {' '}
-                                · تجاوز +{row.breakMins - row.empAllowedBreak}د
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-
-                      {/* End Action Strip */}
-                      <div className="flex items-center justify-end gap-1.5 flex-wrap shrink-0">
-                        {renderEmployeeActions(emp, row)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </GroupedList>
-            </div>
+            <SearchFilterBar
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="بحث بالاسم أو القسم..."
+            />
           </>
         )}
       </div>
+
+      {gateTab === 'my_attendance' ? (
+        <MyAttendanceView
+          authUser={
+            myProfile
+              ? {
+                  ...myProfile,
+                  role: actorRole,
+                  display_name: myProfile.display_name || actorName,
+                }
+              : { display_name: actorName, role: actorRole }
+          }
+          myProfile={myProfile}
+          employees={employees}
+          attendanceLogs={attendanceLogs}
+          maxBreakMinutes={maxBreakMinutes}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
+      ) : (
+        <>
+          {/* Live Security & CCTV Self-Request Approval Queue */}
+          <SecurityRequestsQueue
+            canApprove={resolvedCanApproveRequests}
+            onResolved={() => onRefresh?.()}
+            onToast={onToast}
+          />
+
+          {/* 2. Adaptive 4-Metric Status Pills (حاضر / في بريك / متأخر / غائب) */}
+          <CockpitMetricStrip items={metricItems} columns={4} />
+
+          {/* 3. Filters */}
+          <div className="space-y-2">
+            {(secondaryFilterChips.length > 0 || hasAnyActiveFilter) && (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <FilterChipRail
+                  items={secondaryFilterChips}
+                  activeId={statusFilter}
+                  onSelect={(id) => setStatusFilter((prev) => (prev === id ? 'all' : id))}
+                />
+                {hasAnyActiveFilter && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setSelectedDept('الكل');
+                      setSearchQuery('');
+                    }}
+                    className="text-xs font-medium text-primary hover:underline cursor-pointer min-h-[36px] px-1"
+                  >
+                    إعادة ضبط
+                  </button>
+                )}
+              </div>
+            )}
+
+            <FilterChipRail
+              items={departmentChipItems}
+              activeId={selectedDept}
+              onSelect={setSelectedDept}
+            />
+          </div>
+
+          {/* 4. Detoxed Hairline React.memo Employee List */}
+          <div ref={cardsSectionRef} className="scroll-mt-24">
+            {employees.length === 0 ? (
+              <EmptyState
+                title="لا يوجد موظفون"
+                actionLabel={canManageStaff ? 'إضافة موظف' : ''}
+                actionIcon="add"
+                onAction={canManageStaff ? () => onJumpToRealData?.('staff') : undefined}
+              />
+            ) : filteredEmployees.length === 0 ? (
+              <EmptyState
+                compact
+                title="لا توجد نتائج مطابقة"
+                actionLabel={hasAnyActiveFilter ? 'عرض الكل' : ''}
+                onAction={
+                  hasAnyActiveFilter
+                    ? () => {
+                        setStatusFilter('all');
+                        setSelectedDept('الكل');
+                        setSearchQuery('');
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <>
+                {isMinimalTable && (
+                  <div className="hidden md:block">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="min-w-[200px]">الموظف</TableHead>
+                          <TableHead>القسم والشفت</TableHead>
+                          <TableHead>الحالة</TableHead>
+                          <TableHead>الوقت والمدة</TableHead>
+                          <TableHead>الكاميرا</TableHead>
+                          <TableHead className="text-end">إجراءات</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filteredEmployees.map((emp) => {
+                          const row = getEmployeeRowState(emp);
+                          const shiftBadge = getShiftModeBadgeMeta(emp);
+                          const shiftLabel =
+                            emp.shiftDurationLabel ||
+                            formatShiftDurationArabicClient(
+                              emp.shiftDurationHours ||
+                                computeShiftDurationHoursClient(emp.shift_start, emp.shift_end)
+                            );
+                          const punchStr = emp.checkInTime
+                            ? emp.checkOutTime
+                              ? `${extractLocalHHMM(emp.checkInTime)} – ${extractLocalHHMM(emp.checkOutTime)}`
+                              : extractLocalHHMM(emp.checkInTime)
+                            : '—';
+
+                          return (
+                            <TableRow
+                              key={emp.id}
+                              className={row.isSelfCard ? 'bg-surface-tint' : undefined}
+                            >
+                              <TableCell>
+                                <button
+                                  type="button"
+                                  onClick={() => openEmployeeModal(emp)}
+                                  className="flex items-center gap-2.5 min-w-0 text-start bg-transparent border-0 p-0 cursor-pointer group"
+                                >
+                                  <RoleAvatar
+                                    src={emp.avatar_url || ''}
+                                    name={emp.name}
+                                    role={emp.system_role || ''}
+                                    color={emp.avatar_color || ''}
+                                    preset="initials_gradient"
+                                    size="sm"
+                                    shape="circle"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-sm font-semibold text-ink truncate group-hover:underline">
+                                      {emp.name}
+                                    </div>
+                                    {isOwner && emp.emp_code && (
+                                      <div className="num-ltr text-xs text-ink-muted">
+                                        #{emp.emp_code}
+                                      </div>
+                                    )}
+                                  </div>
+                                </button>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm text-ink truncate">
+                                    {emp.department || '—'}
+                                  </span>
+                                  {shiftBadge && (
+                                    <Badge tone={shiftBadge.tone}>{shiftBadge.label}</Badge>
+                                  )}
+                                </div>
+                                <div className="num-ltr text-xs text-ink-muted">
+                                  {emp.shift_start || '08:00'}–{emp.shift_end || '20:00'}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex flex-col gap-0.5">
+                                  <StatusDot
+                                    tone={row.dotTone}
+                                    label={row.dotLabel}
+                                    tintedText={row.dotTone === 'danger' || row.dotTone === 'warning'}
+                                  />
+                                  {row.isAutoClosed && (
+                                    <Badge tone="accent">إغلاق تلقائي</Badge>
+                                  )}
+                                  {emp.lateMinutes > 0 && (
+                                    <span className="num-ltr text-xs text-warning font-medium">
+                                      تأخير {emp.lateMinutes}د
+                                    </span>
+                                  )}
+                                  {row.breakExceeded && (
+                                    <span className="num-ltr text-xs text-danger font-medium">
+                                      تجاوز +{row.breakMins - row.empAllowedBreak}د
+                                    </span>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <div className="num-ltr text-sm font-medium text-ink">
+                                  {punchStr}
+                                </div>
+                                <div className="num-ltr text-xs text-ink-muted">
+                                  {emp.totalBreakMinutes > 0
+                                    ? `بريك ${emp.totalBreakMinutes}د`
+                                    : shiftLabel}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                {renderCctvStatusCell(
+                                  row.cctvStatus,
+                                  row.cctvStatus !== 'none' ? emp.latestCctvObservedTime || '' : ''
+                                )}
+                              </TableCell>
+                              <TableCell className="text-end">
+                                <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                                  {renderEmployeeActions(emp, row)}
+                                </div>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+
+                <div className={isMinimalTable ? 'md:hidden' : undefined}>
+                  <GroupedList>
+                    {filteredEmployees.map((emp) => {
+                      const row = getEmployeeRowState(emp);
+                      return (
+                        <AttendanceEmployeeRow
+                          key={emp.id}
+                          emp={emp}
+                          row={row}
+                          onOpenModal={openEmployeeModal}
+                          actionsNode={renderEmployeeActions(emp, row)}
+                        />
+                      );
+                    })}
+                  </GroupedList>
+                </div>
+              </>
+            )}
+          </div>
 
       {/* 5. Chronological Hairline Attendance Logs */}
       {canReadLogs && (
@@ -1577,6 +1789,8 @@ export default function AttendanceView({
             </>
           )}
         </section>
+      )}
+        </>
       )}
 
       {/* MODAL 1: Employee Details & Control Sheet */}
