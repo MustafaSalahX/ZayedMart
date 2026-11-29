@@ -1,3 +1,10 @@
+import {
+  DEFAULT_TIMEZONE,
+  getZonedParts,
+  resolveScheduledShiftWindow,
+  ShiftMode,
+} from './attendance-engine.js';
+
 export const ZAYED_SUPABASE_URL = 'https://efeioijgxjyyqplfusub.supabase.co';
 export const ZAYED_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVmZWlvaWpneGp5eXFwbGZ1c3ViIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM5NzAzMTEsImV4cCI6MjEwOTU0NjMxMX0.sB9irAyfdF_KzNmGujHHEgX1AAhn168eGKS0cQbsGZE';
@@ -22,55 +29,80 @@ export function normalizeRequestedQty(
   return { ok: true, value: num };
 }
 
-export function getLocalDateKey(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+export function getLocalDateKey(
+  date: Date = new Date(),
+  tz: string = DEFAULT_TIMEZONE
+): string {
+  return getZonedParts(date, tz).dateKey;
 }
 
-export function getPreviousDateKey(dateKeyStr?: string): string {
-  if (!dateKeyStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateKeyStr)) {
-    const d = new Date();
-    d.setDate(d.getDate() - 1);
-    return getLocalDateKey(d);
-  }
-  const [y, m, d] = dateKeyStr.split('-').map(Number);
-  const prev = new Date(y, m - 1, d - 1);
-  return getLocalDateKey(prev);
+export function getPreviousDateKey(
+  dateKeyStr?: string,
+  tz: string = DEFAULT_TIMEZONE
+): string {
+  const base =
+    dateKeyStr && /^\d{4}-\d{2}-\d{2}$/.test(dateKeyStr)
+      ? dateKeyStr
+      : getLocalDateKey(new Date(), tz);
+  return addDaysToDateKey(base, -1);
 }
 
-export function getNextDateKey(dateKeyStr?: string): string {
-  if (!dateKeyStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateKeyStr)) {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return getLocalDateKey(d);
-  }
-  const [y, m, d] = dateKeyStr.split('-').map(Number);
-  const next = new Date(y, m - 1, d + 1);
-  return getLocalDateKey(next);
+export function getNextDateKey(
+  dateKeyStr?: string,
+  tz: string = DEFAULT_TIMEZONE
+): string {
+  const base =
+    dateKeyStr && /^\d{4}-\d{2}-\d{2}$/.test(dateKeyStr)
+      ? dateKeyStr
+      : getLocalDateKey(new Date(), tz);
+  return addDaysToDateKey(base, 1);
 }
 
-export function getLocalTimeHMS(date: Date = new Date()): string {
-  return [date.getHours(), date.getMinutes(), date.getSeconds()]
-    .map((v) => String(v).padStart(2, '0'))
-    .join(':');
+export function getLocalTimeHMS(
+  date: Date = new Date(),
+  tz: string = DEFAULT_TIMEZONE
+): string {
+  return getZonedParts(date, tz).hms;
 }
 
-export function computeLateMinutes(shiftStart?: string, checkInDate: Date = new Date()): number {
+export function computeLateMinutes(
+  shiftStart?: string,
+  checkInDate: Date = new Date(),
+  graceMinutes: number = 10,
+  tz: string = DEFAULT_TIMEZONE
+): number {
   if (!shiftStart || !/^\d{2}:\d{2}$/.test(shiftStart)) return 0;
-  const [sh, sm] = shiftStart.split(':').map(Number);
-  const scheduled = new Date(checkInDate);
-  scheduled.setHours(sh, sm, 0, 0);
-  if (sh >= 18 && checkInDate.getHours() < 6) {
-    scheduled.setDate(scheduled.getDate() - 1);
-  }
-  const diffMin = Math.floor((checkInDate.getTime() - scheduled.getTime()) / 60000);
+  const window = resolveScheduledShiftWindow(
+    { shift_start: shiftStart, shift_mode: 'standard' },
+    checkInDate,
+    tz
+  );
+  const diffMin = Math.floor(
+    (checkInDate.getTime() - window.scheduledStartUtc.getTime()) / 60000
+  );
   if (diffMin < -600) return 0;
-  return diffMin > 10 ? diffMin : 0;
+  const grace = Number.isFinite(graceMinutes) && graceMinutes >= 0 ? graceMinutes : 10;
+  return diffMin > grace ? diffMin : 0;
 }
 
-export function computeShiftDurationHours(shiftStart?: string, shiftEnd?: string): number {
+export function computeShiftDurationHours(
+  shiftStart?: string,
+  shiftEnd?: string,
+  shiftMode?: ShiftMode | string,
+  explicitDurationHours?: number | null
+): number {
+  if (shiftMode === 'shift_24h') {
+    return 24;
+  }
+  if (
+    explicitDurationHours !== undefined &&
+    explicitDurationHours !== null &&
+    Number.isFinite(Number(explicitDurationHours)) &&
+    Number(explicitDurationHours) > 0
+  ) {
+    const clamped = Math.min(24, Math.max(4, Number(explicitDurationHours)));
+    return Math.round(clamped * 10) / 10;
+  }
   if (!shiftStart || !shiftEnd || !/^\d{2}:\d{2}$/.test(shiftStart) || !/^\d{2}:\d{2}$/.test(shiftEnd)) {
     return 12;
   }
@@ -82,7 +114,7 @@ export function computeShiftDurationHours(shiftStart?: string, shiftEnd?: string
     endTotalMin += 24 * 60;
   }
   const diffHours = (endTotalMin - startTotalMin) / 60;
-  if (diffHours <= 0 || diffHours >= 24) return 12;
+  if (diffHours <= 0 || diffHours > 24) return 12;
   return Math.round(diffHours * 10) / 10;
 }
 
@@ -94,9 +126,17 @@ export function formatShiftDurationArabic(hours: number): string {
   return `${h} ساعة`;
 }
 
-export function formatShiftSummaryArabic(shiftStart?: string, shiftEnd?: string): string {
-  const hours = computeShiftDurationHours(shiftStart, shiftEnd);
+export function formatShiftSummaryArabic(
+  shiftStart?: string,
+  shiftEnd?: string,
+  shiftMode?: ShiftMode | string,
+  explicitDurationHours?: number | null
+): string {
+  const hours = computeShiftDurationHours(shiftStart, shiftEnd, shiftMode, explicitDurationHours);
   const durationLabel = formatShiftDurationArabic(hours);
+  if (shiftMode === 'shift_24h' || hours === 24) {
+    return shiftStart ? `شفت ${durationLabel} (من ${shiftStart})` : `شفت ${durationLabel}`;
+  }
   if (shiftStart && shiftEnd) {
     return `شفت ${durationLabel} (${shiftStart} - ${shiftEnd})`;
   }
@@ -114,11 +154,23 @@ export interface NextCheckInAvailability {
 export function evaluateNextCheckInAvailability(params: {
   shiftStart?: string;
   shiftEnd?: string;
+  shiftMode?: ShiftMode | string;
+  shiftDurationHours?: number | null;
   lastCheckInAt?: string | null;
   lastCheckOutAt?: string | null;
   now?: Date;
+  timeZone?: string;
 }): NextCheckInAvailability {
-  const { shiftStart = '08:00', shiftEnd = '20:00', lastCheckInAt, lastCheckOutAt, now = new Date() } = params;
+  const {
+    shiftStart = '08:00',
+    shiftEnd = '20:00',
+    shiftMode,
+    shiftDurationHours,
+    lastCheckInAt,
+    lastCheckOutAt,
+    now = new Date(),
+    timeZone = DEFAULT_TIMEZONE,
+  } = params;
   if (!lastCheckOutAt) {
     return {
       canCheckIn: true,
@@ -141,38 +193,47 @@ export function evaluateNextCheckInAvailability(params: {
   }
 
   const validStart = /^\d{2}:\d{2}$/.test(shiftStart) ? shiftStart : '08:00';
-  const [sh, sm] = validStart.split(':').map(Number);
-  const shiftHours = computeShiftDurationHours(validStart, shiftEnd);
+  const shiftHours = computeShiftDurationHours(
+    validStart,
+    shiftEnd,
+    shiftMode,
+    shiftDurationHours
+  );
 
-  // Reference start of the completed shift
-  const refDate = lastCheckInAt && !Number.isNaN(new Date(lastCheckInAt).getTime())
-    ? new Date(lastCheckInAt)
-    : checkOutDate;
-
-  // Build candidate next shift start: start from the day of refDate at sh:sm
-  const candidate = new Date(refDate);
-  candidate.setHours(sh, sm, 0, 0);
-  if (sh >= 18 && refDate.getHours() < 6) {
-    candidate.setDate(candidate.getDate() - 1);
-  }
+  // Reference start of the completed shift in Cairo timezone
+  const refDate =
+    lastCheckInAt && !Number.isNaN(new Date(lastCheckInAt).getTime())
+      ? new Date(lastCheckInAt)
+      : checkOutDate;
+  const refWindow = resolveScheduledShiftWindow(
+    {
+      shift_start: validStart,
+      shift_end: shiftEnd,
+      shift_mode: shiftMode,
+      shift_duration_hours: shiftDurationHours,
+    },
+    refDate,
+    timeZone
+  );
 
   // Advance by 24h so it represents the NEXT shift after the one that started around refDate
-  const nextShiftStart = new Date(candidate.getTime() + 24 * 60 * 60 * 1000);
+  const nextShiftStart = new Date(refWindow.scheduledStartUtc.getTime() + 24 * 60 * 60 * 1000);
 
   // Allow check-in up to 2 hours before the next shift start,
-  // but never earlier than 2 hours after check-out (or end of current shift window)
+  // but never earlier than cooldown after check-out
   const twoHoursBeforeNextShift = new Date(nextShiftStart.getTime() - 2 * 60 * 60 * 1000);
-  const minCooldownMinutes = Math.max(120, Math.round((24 - shiftHours - 4) * 60));
-  const minCooldownTime = new Date(checkOutDate.getTime() + Math.min(minCooldownMinutes, 360) * 60 * 1000);
+  const minCooldownMinutes = Math.max(60, Math.round(Math.max(0, 24 - shiftHours - 4) * 60));
+  const minCooldownTime = new Date(
+    checkOutDate.getTime() + Math.min(minCooldownMinutes, 360) * 60 * 1000
+  );
 
-  const unlockTime = twoHoursBeforeNextShift.getTime() > checkOutDate.getTime() + 60 * 60 * 1000
-    ? twoHoursBeforeNextShift
-    : minCooldownTime;
+  const unlockTime =
+    twoHoursBeforeNextShift.getTime() > checkOutDate.getTime() + 60 * 60 * 1000
+      ? twoHoursBeforeNextShift
+      : minCooldownTime;
 
   const diffMs = unlockTime.getTime() - now.getTime();
-  const windowOpenTimeStr = [unlockTime.getHours(), unlockTime.getMinutes()]
-    .map((v) => String(v).padStart(2, '0'))
-    .join(':');
+  const windowOpenTimeStr = getZonedParts(unlockTime, timeZone).hhmm;
 
   if (diffMs <= 0) {
     return {
@@ -245,30 +306,7 @@ export function getScheduleWeekdayLabel(code: string): string {
  * and Egyptian branch clients agree on the active day.
  */
 export function getCairoDateKey(date: Date = new Date()): string {
-  try {
-    const formatted = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Africa/Cairo',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
-      return formatted;
-    }
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'Africa/Cairo',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(date);
-    const y = parts.find((p) => p.type === 'year')?.value;
-    const m = parts.find((p) => p.type === 'month')?.value;
-    const d = parts.find((p) => p.type === 'day')?.value;
-    if (y && m && d) return `${y}-${m}-${d}`;
-  } catch {
-    // fallback below
-  }
-  return getLocalDateKey(date);
+  return getZonedParts(date, DEFAULT_TIMEZONE).dateKey;
 }
 
 function resolveDateKeyOrCairoToday(dateKey?: string): string {
