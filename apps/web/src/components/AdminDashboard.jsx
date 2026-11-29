@@ -52,6 +52,7 @@ export default function AdminDashboard({
   const canManageStaff = hasPermission(permissions, role, 'staff:manage');
   const canManageSuppliers = hasPermission(permissions, role, 'suppliers:manage');
   const canManageUsers = hasPermission(permissions, role, 'users:manage');
+  const canManageRoles = hasPermission(permissions, role, 'roles:manage');
   const canViewAudit = hasPermission(permissions, role, 'audit:view');
   const canManageRecords = hasPermission(permissions, role, 'records:manage');
   const canHandover = hasPermission(permissions, role, 'handover:manage');
@@ -99,7 +100,7 @@ export default function AdminDashboard({
       });
     }
 
-    if ((canManageUsers || canViewAudit) && isConnectedApi) {
+    if ((canManageUsers || canManageRoles || canViewAudit) && isConnectedApi) {
       tabs.push({
         id: 'rbac',
         label: 'الأمان',
@@ -114,6 +115,7 @@ export default function AdminDashboard({
     canManageSuppliers,
     canViewReports,
     canManageUsers,
+    canManageRoles,
     canViewAudit,
     isConnectedApi,
     data?.employees,
@@ -231,9 +233,10 @@ export default function AdminDashboard({
         />
       )}
 
-      {subTab === 'rbac' && (canManageUsers || canViewAudit) && (
+      {subTab === 'rbac' && (canManageUsers || canManageRoles || canViewAudit) && (
         <RbacSecurityPanel
           canManageUsers={canManageUsers}
+          canManageRoles={canManageRoles}
           canViewAudit={canViewAudit}
           currentUserId={authUser?.id}
           onOpenPersonLog={onOpenPersonLog}

@@ -175,12 +175,14 @@ export function getRoleCapabilities(permissions = [], role = '') {
     'staff:manage',
     'suppliers:manage',
     'users:manage',
+    'roles:manage',
     'audit:view',
     'settings:manage',
     'backup:manage',
   ]);
   const isAdminLevel = hasAnyPermission(permissions, role, [
     'users:manage',
+    'roles:manage',
     'settings:manage',
     'staff:manage',
     'records:manage',
