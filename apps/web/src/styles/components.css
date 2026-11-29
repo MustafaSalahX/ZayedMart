@@ -12,6 +12,24 @@
     scrollbar-width: thin;
   }
 
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--g-border-strong);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--g-primary);
+  }
+
   html.scale-normal {
     font-size: 16px;
   }
@@ -77,21 +95,23 @@
     background: var(--g-brand-bar-bg);
   }
 
-  /* Standard Sticky Header Chrome */
+  /* Standard Sticky Header Chrome (Zero backdrop-filter for steady Android 60fps) */
   .g-header {
-    background-color: var(--g-surface-glass);
+    background-color: var(--g-surface);
     border-bottom: var(--g-border-width) solid var(--g-border);
     padding-top: var(--safe-top);
-    -webkit-backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
-    backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
   }
 
-  /* Minimalism Ultra-Slim Flat Header (zero blur, pure canvas, 1px hairline) */
+  /* Minimalism Ultra-Slim Flat Header */
   [data-theme='minimal'] .g-header {
     background-color: var(--g-bg);
     border-bottom: 1px solid var(--g-border);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
+  }
+
+  /* Zayed Fresh Crisp White Header */
+  [data-theme='zayed-fresh'] .g-header {
+    background-color: var(--g-surface);
+    border-bottom: 1px solid var(--g-border);
   }
 
   /* Elegant Editorial 1px Champagne-Gold Bottom Rule */
@@ -109,24 +129,26 @@
     opacity: 0.78;
   }
 
-  /* Standard Fixed BottomNav Chrome */
+  /* Standard Fixed BottomNav Chrome (Zero blur, crisp 1px hairline) */
   .g-bottom-nav {
-    background-color: var(--g-surface-glass-strong);
+    background-color: var(--g-surface);
     border-top: var(--g-border-width) solid var(--g-border);
     padding-bottom: var(--safe-bottom);
-    -webkit-backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
-    backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
   }
 
   [data-theme='minimal'] .g-bottom-nav {
     background-color: var(--g-bg);
     border-top: 1px solid var(--g-border);
     box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 
-  /* Theme-Adaptive Operational Card */
+  [data-theme='zayed-fresh'] .g-bottom-nav {
+    background-color: var(--g-surface);
+    border-top: 1px solid var(--g-border);
+    box-shadow: none;
+  }
+
+  /* Theme-Adaptive Operational Card (1px hairline border, never heavy stacked shadows) */
   .g-card {
     background-color: var(--g-surface);
     border: var(--g-border-width) solid var(--g-border);
@@ -135,19 +157,19 @@
     max-width: 100%;
     transition:
       transform var(--g-motion-fast) var(--g-ease-out),
-      box-shadow var(--g-motion-fast) var(--g-ease-out),
       border-color var(--g-motion-fast) ease,
       background-color var(--g-motion-fast) ease;
   }
 
-  /* Shadcn New York (minimal): clean bordered Zinc card framing + flat nested de-boxing */
+  [data-theme='zayed-fresh'] .g-card,
   [data-theme='minimal'] .g-card {
     background-color: var(--g-surface);
     border: 1px solid var(--g-border);
     border-radius: var(--g-radius-card);
-    box-shadow: var(--g-shadow-sm);
+    box-shadow: none;
   }
 
+  [data-theme='zayed-fresh'] .g-card.g-card-flush,
   [data-theme='minimal'] .g-card.g-card-flush {
     background-color: transparent;
     border: none;
@@ -156,7 +178,8 @@
     box-shadow: none;
   }
 
-  /* Zero Boxes-Inside-Boxes in Minimalism: nested cards flatten to hairline sections */
+  /* Zero Boxes-Inside-Boxes: nested cards flatten to hairline sections */
+  [data-theme='zayed-fresh'] .g-card .g-card,
   [data-theme='minimal'] .g-card .g-card {
     background-color: transparent;
     border: none;
@@ -172,17 +195,18 @@
 
   @media (hover: hover) and (pointer: fine) {
     .g-card-interactive:hover {
-      box-shadow: var(--g-shadow);
       border-color: var(--g-border-strong);
     }
 
+    [data-theme='zayed-fresh'] .g-card-interactive:hover {
+      border-color: var(--g-primary);
+    }
+
     [data-theme='minimal'] .g-card-interactive:hover {
-      box-shadow: var(--g-shadow);
       border-color: var(--g-border-strong);
     }
 
     [data-theme='elegant'] .g-card-interactive:hover {
-      box-shadow: var(--g-shadow);
       border-color: var(--g-accent-border);
     }
   }
@@ -191,7 +215,7 @@
     transform: scale(0.985);
   }
 
-  /* Apple / Linear Grouped List Surface */
+  /* Grouped List Surface */
   .g-grouped-list {
     background-color: var(--g-surface);
     border: 1px solid var(--g-border);
@@ -199,27 +223,26 @@
     overflow: hidden;
   }
 
+  [data-theme='zayed-fresh'] .g-grouped-list,
   [data-theme='minimal'] .g-grouped-list {
     background-color: var(--g-surface);
     border: 1px solid var(--g-border);
     border-radius: var(--g-radius-card);
-    box-shadow: var(--g-shadow-sm);
+    box-shadow: none;
   }
 
   [data-theme='liquid-glass'] .g-grouped-list {
     position: relative;
     background-color: var(--g-surface-glass);
     border: 1px solid var(--g-glass-border);
-    box-shadow: var(--g-shadow);
-    -webkit-backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
-    backdrop-filter: blur(var(--g-blur-md)) saturate(var(--g-glass-saturate));
+    box-shadow: var(--g-shadow-sm);
   }
 
   /* Smart Timer Automatic Orange Alert Card */
   .g-smart-timer-orange {
     background-color: var(--g-orange-bg) !important;
     border: 1.5px solid var(--g-orange-border) !important;
-    box-shadow: 0 0 0 2px rgba(227, 116, 0, 0.14);
+    box-shadow: 0 0 0 2px rgba(232, 93, 38, 0.14);
   }
 
   .g-pill-active {
@@ -236,7 +259,6 @@
     min-width: 0;
     transition:
       background-color var(--g-motion-fast) ease,
-      box-shadow var(--g-motion-fast) ease,
       border-color var(--g-motion-fast) ease;
   }
 
@@ -249,7 +271,6 @@
   .g-search-bar:focus-within {
     background-color: var(--g-surface);
     border-color: var(--g-primary);
-    box-shadow: var(--g-shadow-sm);
   }
 
   /* Inputs >= 16px on mobile so iOS Safari / Android WebView never auto-zoom */
@@ -268,19 +289,24 @@
     transition: border-color var(--g-motion-fast) ease, background-color var(--g-motion-fast) ease;
   }
 
+  [data-theme='zayed-fresh'] .g-input,
   [data-theme='minimal'] .g-input {
-    background-color: var(--g-bg);
+    background-color: var(--g-surface);
     border-color: var(--g-border);
   }
 
   .g-input::placeholder {
     color: var(--g-muted);
-    opacity: 0.82;
+    opacity: 0.85;
   }
 
   .g-input:focus {
     border-color: var(--g-primary);
     background-color: var(--g-surface);
+  }
+
+  [data-theme='zayed-fresh'] .g-input:focus {
+    box-shadow: 0 0 0 2px var(--g-primary-container);
   }
 
   [data-theme='minimal'] .g-input:focus {
@@ -301,8 +327,6 @@
     inset: 0;
     z-index: 60;
     background-color: var(--g-overlay-scrim);
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
     display: flex;
     align-items: flex-end;
     justify-content: center;
@@ -322,11 +346,6 @@
     transform: translateY(10px) scale(0.94);
   }
 
-  [data-theme='minimal'] .g-modal-overlay {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-
   .g-dialog-sheet {
     background-color: var(--g-surface-elevated);
     color: var(--g-text);
@@ -343,7 +362,7 @@
     border: var(--g-border-width) solid var(--g-border);
   }
 
-  /* Detached floating glass sheet on Liquid Glass mobile */
+  /* Detached floating sheet on Liquid Glass mobile */
   [data-theme='liquid-glass'] .g-dialog-sheet {
     margin: 0 0.5rem calc(0.5rem + var(--safe-bottom));
     width: calc(100% - 1rem);
@@ -405,6 +424,14 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Strict LTR tabular numerals for Arabic UI clocks, timers, and counters */
+.num-ltr {
+  font-family: var(--font-num);
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Emil Kowalski entry physics: natural scale(0.96) + translateY, never scale(0) */

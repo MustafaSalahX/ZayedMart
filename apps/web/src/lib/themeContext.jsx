@@ -24,6 +24,7 @@ import {
 const STORAGE_KEYS = {
   theme: 'zayed_theme_v1',
   themeExplicitV2: 'zayed_theme_explicit_v2',
+  migratedV5: 'zayed_fresh_light_migrated_v5',
   modePref: 'zayed_color_mode_v1',
   legacyDark: 'zayed_dark_mode',
   fontFamily: 'zayed_font_family_v2',
@@ -34,7 +35,139 @@ const STORAGE_KEYS = {
   voiceConfirm: 'zayed_voice_confirm',
   uiSounds: 'zayed_ui_sounds_v1',
   walkieChimes: 'zayed_walkie_chimes_v1',
+  brandPrimaryColor: 'zayed_brand_primary_color_v1',
 };
+
+const BRAND_OVERRIDE_PROPS = [
+  '--g-primary',
+  '--g-primary-solid',
+  '--g-primary-hover',
+  '--g-primary-solid-hover',
+  '--g-primary-container',
+  '--g-primary-subtle',
+  '--g-on-primary',
+  '--g-on-primary-container',
+  '--g-secondary-container',
+  '--g-on-secondary-container',
+  '--g-ring-focus',
+];
+
+const WHITE_RGB = { r: 255, g: 255, b: 255 };
+const BLACK_RGB = { r: 0, g: 0, b: 0 };
+
+export function normalizeHexColor(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  const withHash = raw.startsWith('#') ? raw : `#${raw}`;
+  if (/^#[0-9A-Fa-f]{6}$/.test(withHash)) {
+    return withHash.toUpperCase();
+  }
+  if (/^#[0-9A-Fa-f]{3}$/.test(withHash)) {
+    const r = withHash[1];
+    const g = withHash[2];
+    const b = withHash[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return null;
+}
+
+function hexToRgb(hex) {
+  const clean = hex.slice(1);
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+function rgbToHex({ r, g, b }) {
+  const clamp = (n) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((n) => n.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase()
+  );
+}
+
+function mixRgb(a, b, ratio) {
+  return {
+    r: a.r + (b.r - a.r) * ratio,
+    g: a.g + (b.g - a.g) * ratio,
+    b: a.b + (b.b - a.b) * ratio,
+  };
+}
+
+function relativeLuminance({ r, g, b }) {
+  const channel = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+/**
+ * White-Label branch primary color override helper.
+ * Sets `--g-primary`, `--g-primary-solid`, hover/container/focus tokens cleanly
+ * on `rootEl` (defaults to `<html>`), or clears them when `hexColor` is null/empty.
+ */
+export function applyBrandPrimaryColor(
+  hexColor,
+  mode = 'light',
+  rootEl = typeof document !== 'undefined' ? document.documentElement : null
+) {
+  if (!rootEl) return null;
+  const normalized = normalizeHexColor(hexColor);
+  if (!normalized) {
+    BRAND_OVERRIDE_PROPS.forEach((prop) => rootEl.style.removeProperty(prop));
+    delete rootEl.dataset.brandCustom;
+    return null;
+  }
+
+  const isDark = mode === 'dark';
+  const baseRgb = hexToRgb(normalized);
+  const lum = relativeLuminance(baseRgb);
+
+  let primary;
+  const primarySolid = normalized;
+  let primaryHover;
+  let container;
+  let onContainer;
+  const onPrimary = lum > 0.42 ? '#111827' : '#FFFFFF';
+
+  if (normalized === '#22A05B' && !isDark) {
+    primary = '#22A05B';
+    primaryHover = '#1B874B';
+    container = '#E8F7EE';
+    onContainer = '#11442B';
+  } else if (isDark) {
+    primary = lum < 0.28 ? rgbToHex(mixRgb(baseRgb, WHITE_RGB, 0.34)) : normalized;
+    primaryHover = rgbToHex(mixRgb(baseRgb, BLACK_RGB, 0.16));
+    container = rgbToHex(mixRgb(baseRgb, BLACK_RGB, 0.72));
+    onContainer = rgbToHex(mixRgb(baseRgb, WHITE_RGB, 0.78));
+  } else {
+    primary = lum > 0.48 ? rgbToHex(mixRgb(baseRgb, BLACK_RGB, 0.22)) : normalized;
+    primaryHover = rgbToHex(mixRgb(baseRgb, BLACK_RGB, 0.16));
+    container = rgbToHex(mixRgb(baseRgb, WHITE_RGB, 0.88));
+    onContainer = rgbToHex(mixRgb(baseRgb, BLACK_RGB, 0.56));
+  }
+
+  rootEl.style.setProperty('--g-primary', primary);
+  rootEl.style.setProperty('--g-primary-solid', primarySolid);
+  rootEl.style.setProperty('--g-primary-hover', primaryHover);
+  rootEl.style.setProperty('--g-primary-solid-hover', primaryHover);
+  rootEl.style.setProperty('--g-primary-container', container);
+  rootEl.style.setProperty('--g-primary-subtle', container);
+  rootEl.style.setProperty('--g-on-primary', onPrimary);
+  rootEl.style.setProperty('--g-on-primary-container', onContainer);
+  rootEl.style.setProperty('--g-secondary-container', container);
+  rootEl.style.setProperty('--g-on-secondary-container', onContainer);
+  rootEl.style.setProperty('--g-ring-focus', primary);
+  rootEl.dataset.brandCustom = 'true';
+  return normalized;
+}
 
 function detectLowEndDevice() {
   if (typeof navigator === 'undefined') return false;
@@ -72,38 +205,39 @@ function markExplicitThemeV2() {
 
 function readInitialPrefs() {
   if (typeof window === 'undefined') {
-    return { ...DEFAULT_DISPLAY_PREFS };
+    return { prefs: { ...DEFAULT_DISPLAY_PREFS }, brandPrimaryColor: null, migratedThisBoot: false };
   }
   try {
-    const explicitV2 = localStorage.getItem(STORAGE_KEYS.themeExplicitV2);
-    const rawTheme = localStorage.getItem(STORAGE_KEYS.theme);
+    const migratedV5 = localStorage.getItem(STORAGE_KEYS.migratedV5);
+    let migratedThisBoot = Boolean(window.__ZAYED_V5_MIGRATED_THIS_BOOT__);
     let theme;
-    if (explicitV2 !== '1') {
-      if (!rawTheme || rawTheme === 'classic') {
-        theme = 'minimal';
-        try {
-          localStorage.setItem(STORAGE_KEYS.theme, 'minimal');
-        } catch {
-          // ignore
-        }
-      } else {
-        theme = normalizeThemeId(rawTheme);
-        try {
-          localStorage.setItem(STORAGE_KEYS.theme, theme);
-          localStorage.setItem(STORAGE_KEYS.themeExplicitV2, '1');
-        } catch {
-          // ignore
-        }
+    let modePref;
+
+    if (migratedV5 !== '1') {
+      theme = 'zayed-fresh';
+      modePref = 'light';
+      migratedThisBoot = true;
+      window.__ZAYED_V5_MIGRATED_THIS_BOOT__ = true;
+      try {
+        localStorage.setItem(STORAGE_KEYS.theme, 'zayed-fresh');
+        localStorage.setItem(STORAGE_KEYS.modePref, 'light');
+        localStorage.setItem(STORAGE_KEYS.legacyDark, 'false');
+        localStorage.setItem(STORAGE_KEYS.themeExplicitV2, '1');
+        localStorage.setItem(STORAGE_KEYS.migratedV5, '1');
+      } catch {
+        // ignore storage quota errors
       }
     } else {
+      const rawTheme = localStorage.getItem(STORAGE_KEYS.theme);
       theme = normalizeThemeId(rawTheme);
+      const rawMode = localStorage.getItem(STORAGE_KEYS.modePref);
+      modePref = rawMode
+        ? normalizeModePref(rawMode)
+        : localStorage.getItem(STORAGE_KEYS.legacyDark) === 'true'
+        ? 'dark'
+        : 'light';
     }
-    const rawMode = localStorage.getItem(STORAGE_KEYS.modePref);
-    const modePref = rawMode
-      ? normalizeModePref(rawMode)
-      : localStorage.getItem(STORAGE_KEYS.legacyDark) === 'true'
-      ? 'dark'
-      : 'light';
+
     const fontFamily = normalizeFontFamily(localStorage.getItem(STORAGE_KEYS.fontFamily) || 'auto');
     const fontScale = normalizeFontScale(localStorage.getItem(STORAGE_KEYS.fontScale));
     const density = normalizeDensity(localStorage.getItem(STORAGE_KEYS.density));
@@ -115,21 +249,28 @@ function readInitialPrefs() {
         : liteSaved === 'false'
         ? false
         : detectLowEndDevice();
+    const brandPrimaryColor = normalizeHexColor(
+      localStorage.getItem(STORAGE_KEYS.brandPrimaryColor)
+    );
 
     return {
-      theme,
-      modePref,
-      fontFamily,
-      fontScale,
-      density,
-      glassMode,
-      liteMode,
-      voiceConfirm: readInitialBool(STORAGE_KEYS.voiceConfirm, true),
-      uiSounds: readInitialBool(STORAGE_KEYS.uiSounds, true),
-      walkieChimes: readInitialBool(STORAGE_KEYS.walkieChimes, true),
+      prefs: {
+        theme,
+        modePref,
+        fontFamily,
+        fontScale,
+        density,
+        glassMode,
+        liteMode,
+        voiceConfirm: readInitialBool(STORAGE_KEYS.voiceConfirm, true),
+        uiSounds: readInitialBool(STORAGE_KEYS.uiSounds, true),
+        walkieChimes: readInitialBool(STORAGE_KEYS.walkieChimes, true),
+      },
+      brandPrimaryColor,
+      migratedThisBoot,
     };
   } catch {
-    return { ...DEFAULT_DISPLAY_PREFS };
+    return { prefs: { ...DEFAULT_DISPLAY_PREFS }, brandPrimaryColor: null, migratedThisBoot: false };
   }
 }
 
@@ -151,7 +292,7 @@ function prefersReducedMotion() {
   }
 }
 
-function persistLocalPrefs(prefs) {
+function persistLocalPrefs(prefs, brandPrimaryColor) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEYS.theme, prefs.theme);
@@ -165,12 +306,24 @@ function persistLocalPrefs(prefs) {
     localStorage.setItem(STORAGE_KEYS.voiceConfirm, String(Boolean(prefs.voiceConfirm)));
     localStorage.setItem(STORAGE_KEYS.uiSounds, String(Boolean(prefs.uiSounds)));
     localStorage.setItem(STORAGE_KEYS.walkieChimes, String(Boolean(prefs.walkieChimes)));
+    if (brandPrimaryColor) {
+      localStorage.setItem(STORAGE_KEYS.brandPrimaryColor, brandPrimaryColor);
+    } else {
+      localStorage.removeItem(STORAGE_KEYS.brandPrimaryColor);
+    }
   } catch {
     // ignore storage quota errors
   }
 }
 
-function syncDomAttributes({ effectiveTheme, resolvedMode, darkMode, isKioskLocked, prefs }) {
+function syncDomAttributes({
+  effectiveTheme,
+  resolvedMode,
+  darkMode,
+  isKioskLocked,
+  prefs,
+  brandPrimaryColor,
+}) {
   if (typeof document === 'undefined') return;
   const html = document.documentElement;
   const body = document.body;
@@ -192,6 +345,8 @@ function syncDomAttributes({ effectiveTheme, resolvedMode, darkMode, isKioskLock
   html.classList.add(prefs.fontScale);
   html.classList.toggle('lite-mode', Boolean(prefs.liteMode));
   html.style.colorScheme = resolvedMode;
+
+  applyBrandPrimaryColor(brandPrimaryColor, resolvedMode, html);
 
   if (body) {
     body.classList.toggle('dark-theme', darkMode);
@@ -220,10 +375,19 @@ export function ThemeProvider({
   onPrefsChange = null,
   children,
 }) {
-  const [prefs, setPrefs] = useState(readInitialPrefs);
+  const initialBootRef = useRef(null);
+  if (!initialBootRef.current) {
+    initialBootRef.current = readInitialPrefs();
+  }
+
+  const [prefs, setPrefs] = useState(() => initialBootRef.current.prefs);
+  const [brandPrimaryColor, setBrandPrimaryColorState] = useState(
+    () => initialBootRef.current.brandPrimaryColor
+  );
   const [systemDark, setSystemDark] = useState(readSystemDark);
   const [kioskLockedState, setKioskLockedState] = useState(false);
 
+  const migratedThisBootRef = useRef(initialBootRef.current.migratedThisBoot);
   const onPrefsChangeRef = useRef(onPrefsChange);
   onPrefsChangeRef.current = onPrefsChange;
 
@@ -253,7 +417,7 @@ export function ThemeProvider({
     return () => mq.removeListener?.(handleChange);
   }, []);
 
-  // Kiosk Mode ALWAYS stays in bright glare-resistant Daylight Classic mode
+  // Kiosk Mode ALWAYS stays in bright glare-resistant ZayedMart Fresh Light mode
   const resolvedMode = effectiveKioskLocked
     ? 'light'
     : prefs.modePref === 'system'
@@ -262,7 +426,7 @@ export function ThemeProvider({
       : 'light'
     : prefs.modePref;
 
-  const effectiveTheme = effectiveKioskLocked ? 'classic' : prefs.theme;
+  const effectiveTheme = effectiveKioskLocked ? 'zayed-fresh' : prefs.theme;
   const darkMode = resolvedMode === 'dark';
 
   const architecture = useMemo(
@@ -270,7 +434,7 @@ export function ThemeProvider({
     [effectiveTheme]
   );
 
-  // Sync DOM attributes, legacy classes, theme-color meta, and Capacitor Android status bar
+  // Sync DOM attributes, legacy classes, brand override, theme-color meta, and Capacitor bar
   useEffect(() => {
     syncDomAttributes({
       effectiveTheme,
@@ -278,9 +442,10 @@ export function ThemeProvider({
       darkMode,
       isKioskLocked: effectiveKioskLocked,
       prefs,
+      brandPrimaryColor,
     });
-    persistLocalPrefs(prefs);
-  }, [effectiveTheme, resolvedMode, darkMode, effectiveKioskLocked, prefs]);
+    persistLocalPrefs(prefs, brandPrimaryColor);
+  }, [effectiveTheme, resolvedMode, darkMode, effectiveKioskLocked, prefs, brandPrimaryColor]);
 
   const updatePrefs = useCallback((updater, { notifyServer = true } = {}) => {
     setPrefs((prev) => {
@@ -297,12 +462,6 @@ export function ThemeProvider({
     });
   }, []);
 
-  /**
-   * Architectural Theme Transition:
-   * - Tier 1: Native View Transitions API (`document.startViewTransition` + `flushSync`)
-   *   providing a 220ms optical blur crossfade between completely distinct shell architectures.
-   * - Tier 2: Atomic 1-frame hard style reset (`html.theme-switching`) for Chrome 64-110 / Lite Mode.
-   */
   const applyThemeTransition = useCallback(
     (updater, { notifyServer = true } = {}) => {
       if (typeof document === 'undefined') {
@@ -337,7 +496,6 @@ export function ThemeProvider({
         }
       }
 
-      // Atomic 1-frame hard style reset fallback (zero muddy half-transition flicker)
       const html = document.documentElement;
       html.classList.add('theme-switching');
       updatePrefs(updater, { notifyServer });
@@ -356,6 +514,7 @@ export function ThemeProvider({
 
   const setTheme = useCallback(
     (id) => {
+      migratedThisBootRef.current = false;
       markExplicitThemeV2();
       applyThemeTransition({ theme: normalizeThemeId(id) });
     },
@@ -363,17 +522,35 @@ export function ThemeProvider({
   );
 
   const setModePref = useCallback(
-    (mode) => applyThemeTransition({ modePref: normalizeModePref(mode) }),
+    (mode) => {
+      migratedThisBootRef.current = false;
+      applyThemeTransition({ modePref: normalizeModePref(mode) });
+    },
     [applyThemeTransition]
   );
 
   const toggleDarkMode = useCallback(() => {
+    migratedThisBootRef.current = false;
     applyThemeTransition((prev) => {
       const currentlyDark =
         prev.modePref === 'system' ? readSystemDark() : prev.modePref === 'dark';
       return { modePref: currentlyDark ? 'light' : 'dark' };
     });
   }, [applyThemeTransition]);
+
+  const setBrandPrimaryColor = useCallback((hexColor) => {
+    const normalized = normalizeHexColor(hexColor);
+    setBrandPrimaryColorState(normalized);
+    if (typeof document !== 'undefined') {
+      const currentMode = document.documentElement.dataset.mode || 'light';
+      applyBrandPrimaryColor(normalized, currentMode, document.documentElement);
+    }
+    return normalized;
+  }, []);
+
+  const resetBrandPrimaryColor = useCallback(() => {
+    setBrandPrimaryColor(null);
+  }, [setBrandPrimaryColor]);
 
   const setFontFamily = useCallback(
     (font) => updatePrefs({ fontFamily: normalizeFontFamily(font) }),
@@ -448,17 +625,19 @@ export function ThemeProvider({
     [updatePrefs]
   );
 
-  // Hydrate server-saved preferences (supports both canonical keys and `mode`/`reducedBlur` aliases)
+  // Hydrate server-saved preferences while protecting the one-time v5 Light migration boot
   const applyServerPrefs = useCallback(
     (serverPrefs) => {
       if (!serverPrefs || typeof serverPrefs !== 'object') return;
       const patch = {};
-      if (typeof serverPrefs.theme === 'string' && serverPrefs.theme.trim()) {
-        patch.theme = normalizeThemeId(serverPrefs.theme.trim());
-        markExplicitThemeV2();
-      }
-      if (serverPrefs.modePref !== undefined || serverPrefs.mode !== undefined) {
-        patch.modePref = normalizeModePref(serverPrefs.modePref ?? serverPrefs.mode);
+      if (!migratedThisBootRef.current) {
+        if (typeof serverPrefs.theme === 'string' && serverPrefs.theme.trim()) {
+          patch.theme = normalizeThemeId(serverPrefs.theme.trim());
+          markExplicitThemeV2();
+        }
+        if (serverPrefs.modePref !== undefined || serverPrefs.mode !== undefined) {
+          patch.modePref = normalizeModePref(serverPrefs.modePref ?? serverPrefs.mode);
+        }
       }
       if (serverPrefs.fontFamily !== undefined) {
         patch.fontFamily = normalizeFontFamily(serverPrefs.fontFamily);
@@ -480,14 +659,23 @@ export function ThemeProvider({
       if (serverPrefs.walkieChimes !== undefined) {
         patch.walkieChimes = Boolean(serverPrefs.walkieChimes);
       }
+      if (
+        serverPrefs.brandPrimaryColor !== undefined ||
+        serverPrefs.brand_primary_color !== undefined
+      ) {
+        setBrandPrimaryColor(
+          serverPrefs.brandPrimaryColor ?? serverPrefs.brand_primary_color
+        );
+      }
       if (Object.keys(patch).length > 0) {
         updatePrefs(patch, { notifyServer: false });
       }
     },
-    [updatePrefs]
+    [setBrandPrimaryColor, updatePrefs]
   );
 
   const resetDisplayDefaults = useCallback(() => {
+    migratedThisBootRef.current = false;
     applyThemeTransition({
       ...DEFAULT_DISPLAY_PREFS,
       liteMode: detectLowEndDevice(),
@@ -498,7 +686,7 @@ export function ThemeProvider({
     () => ({
       theme: prefs.theme,
       effectiveTheme,
-      themeMeta: THEME_MAP[effectiveTheme] || THEME_MAP.minimal,
+      themeMeta: THEME_MAP[effectiveTheme] || THEME_MAP['zayed-fresh'],
       architecture,
       setTheme,
       modePref: prefs.modePref,
@@ -506,6 +694,9 @@ export function ThemeProvider({
       resolvedMode,
       darkMode,
       toggleDarkMode,
+      brandPrimaryColor,
+      setBrandPrimaryColor,
+      resetBrandPrimaryColor,
       fontFamily: prefs.fontFamily,
       setFontFamily,
       cycleFontFamily,
@@ -539,6 +730,9 @@ export function ThemeProvider({
       resolvedMode,
       darkMode,
       toggleDarkMode,
+      brandPrimaryColor,
+      setBrandPrimaryColor,
+      resetBrandPrimaryColor,
       setFontFamily,
       cycleFontFamily,
       setFontScale,
@@ -561,11 +755,14 @@ export function ThemeProvider({
 
 const FALLBACK_THEME_CTX = Object.freeze({
   ...DEFAULT_DISPLAY_PREFS,
-  effectiveTheme: 'minimal',
-  themeMeta: THEME_MAP.minimal,
-  architecture: getThemeArchitecture('minimal'),
+  effectiveTheme: 'zayed-fresh',
+  themeMeta: THEME_MAP['zayed-fresh'],
+  architecture: getThemeArchitecture('zayed-fresh'),
   resolvedMode: 'light',
   darkMode: false,
+  brandPrimaryColor: null,
+  setBrandPrimaryColor: () => null,
+  resetBrandPrimaryColor: () => {},
   isKioskLocked: false,
   preferences: DEFAULT_DISPLAY_PREFS,
   setTheme: () => {},
@@ -593,5 +790,5 @@ export function useTheme() {
 
 export function useThemeArchitecture() {
   const { architecture } = useTheme();
-  return architecture || getThemeArchitecture('minimal');
+  return architecture || getThemeArchitecture('zayed-fresh');
 }
