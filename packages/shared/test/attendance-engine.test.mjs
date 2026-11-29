@@ -1,0 +1,405 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const pkgRoot = path.resolve(__dirname, '..');
+const esmEntry = path.join(pkgRoot, 'dist', 'esm', 'index.js');
+
+if (!fs.existsSync(esmEntry)) {
+  execFileSync('npm', ['run', 'build'], { cwd: pkgRoot, stdio: 'inherit', shell: true });
+}
+
+const {
+  DEFAULT_TIMEZONE,
+  getZonedParts,
+  zonedWallTimeToUtcDate,
+  resolveEmployeeShiftConfig,
+  resolveScheduledShiftWindow,
+  computeShiftMetrics,
+  isShiftOverdueForAutoCheckout,
+  computeMonthlyEmployeeSummary,
+  getLocalDateKey,
+  getLocalTimeHMS,
+  getPreviousDateKey,
+  getNextDateKey,
+  computeShiftDurationHours,
+  computeLateMinutes,
+  formatShiftSummaryArabic,
+  evaluateNextCheckInAvailability,
+} = await import('../dist/esm/index.js');
+
+test('DEFAULT_TIMEZONE and getZonedParts resolve Cairo calendar/time accurately across winter & summer', () => {
+  assert.equal(DEFAULT_TIMEZONE, 'Africa/Cairo');
+
+  // 22:30 UTC in Jan (Cairo UTC+2) => next day 00:30:00 Friday
+  const winterMidnight = new Date('2026-01-15T22:30:00.000Z');
+  const wParts = getZonedParts(winterMidnight);
+  assert.equal(wParts.dateKey, '2026-01-16');
+  assert.equal(wParts.hhmm, '00:30');
+  assert.equal(wParts.hms, '00:30:00');
+  assert.equal(wParts.hour, 0);
+  assert.equal(wParts.weekday, 'fri');
+
+  // 21:30 UTC in July (Cairo DST UTC+3) => next day 00:30:00 Thursday
+  const summerMidnight = new Date('2026-07-15T21:30:00.000Z');
+  const sParts = getZonedParts(summerMidnight);
+  assert.equal(sParts.dateKey, '2026-07-16');
+  assert.equal(sParts.hhmm, '00:30');
+  assert.equal(sParts.hms, '00:30:00');
+  assert.equal(sParts.weekday, 'thu');
+});
+
+test('zonedWallTimeToUtcDate handles Egypt DST transitions accurately', () => {
+  // Winter UTC+2
+  const janStart = zonedWallTimeToUtcDate('2026-01-15', '08:00');
+  assert.equal(janStart.toISOString(), '2026-01-15T06:00:00.000Z');
+
+  // Summer UTC+3
+  const julStart = zonedWallTimeToUtcDate('2026-07-15', '08:00');
+  assert.equal(julStart.toISOString(), '2026-07-15T05:00:00.000Z');
+
+  // Night before spring-forward (2026-04-23 23:00 is still UTC+2)
+  const preSpring = zonedWallTimeToUtcDate('2026-04-23', '23:00');
+  assert.equal(preSpring.toISOString(), '2026-04-23T21:00:00.000Z');
+  assert.equal(getZonedParts(preSpring).dateKey, '2026-04-23');
+  assert.equal(getZonedParts(preSpring).hhmm, '23:00');
+
+  // Morning after spring-forward (2026-04-24 08:00 is UTC+3)
+  const postSpring = zonedWallTimeToUtcDate('2026-04-24', '08:00');
+  assert.equal(postSpring.toISOString(), '2026-04-24T05:00:00.000Z');
+  assert.equal(getZonedParts(postSpring).hhmm, '08:00');
+
+  // Morning after fall-back (2026-10-30 08:00 is UTC+2)
+  const postFall = zonedWallTimeToUtcDate('2026-10-30', '08:00');
+  assert.equal(postFall.toISOString(), '2026-10-30T06:00:00.000Z');
+  assert.equal(getZonedParts(postFall).hhmm, '08:00');
+});
+
+test('resolveEmployeeShiftConfig supports standard, night_cross_day, shift_24h, flexible, and weekly_calendar_json', () => {
+  const std = resolveEmployeeShiftConfig(
+    { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    'sat'
+  );
+  assert.equal(std.shiftMode, 'standard');
+  assert.equal(std.durationHours, 12);
+  assert.equal(std.durationMinutes, 720);
+  assert.equal(std.crossesMidnight, false);
+
+  const night = resolveEmployeeShiftConfig(
+    { shift_start: '20:00', shift_end: '08:00', shift_mode: 'night_cross_day' },
+    'sun'
+  );
+  assert.equal(night.shiftMode, 'night_cross_day');
+  assert.equal(night.durationHours, 12);
+  assert.equal(night.crossesMidnight, true);
+
+  // 24h shift even if DB defaulted shift_duration_hours to 12
+  const shift24 = resolveEmployeeShiftConfig(
+    { shift_start: '08:00', shift_end: '08:00', shift_mode: 'shift_24h', shift_duration_hours: 12 },
+    'mon'
+  );
+  assert.equal(shift24.shiftMode, 'shift_24h');
+  assert.equal(shift24.durationHours, 24);
+  assert.equal(shift24.durationMinutes, 1440);
+  assert.equal(shift24.crossesMidnight, true);
+
+  // Flexible with clamping 4..24
+  const flexLow = resolveEmployeeShiftConfig({
+    shift_start: '10:00',
+    shift_mode: 'flexible',
+    shift_duration_hours: 2,
+  });
+  assert.equal(flexLow.durationHours, 4);
+  assert.equal(flexLow.shiftEnd, '14:00');
+
+  const flexCustom = resolveEmployeeShiftConfig({
+    shift_start: '10:00',
+    shift_mode: 'flexible',
+    shift_duration_hours: 8,
+  });
+  assert.equal(flexCustom.durationHours, 8);
+  assert.equal(flexCustom.shiftEnd, '18:00');
+
+  // Per-weekday JSON overrides
+  const withWeekly = resolveEmployeeShiftConfig(
+    {
+      shift_start: '08:00',
+      shift_end: '20:00',
+      shift_mode: 'standard',
+      weekly_calendar_json: JSON.stringify({
+        thu: { shift_start: '14:00', shift_duration_hours: 6 },
+        fri: { is_off: true },
+      }),
+    },
+    'thu'
+  );
+  assert.equal(withWeekly.shiftStart, '14:00');
+  assert.equal(withWeekly.shiftEnd, '20:00');
+  assert.equal(withWeekly.durationHours, 6);
+  assert.equal(withWeekly.isDayOff, false);
+
+  const fridayOff = resolveEmployeeShiftConfig(
+    {
+      shift_start: '08:00',
+      shift_end: '20:00',
+      weekly_calendar_json: { fri: { is_off: true } },
+    },
+    'fri'
+  );
+  assert.equal(fridayOff.isDayOff, true);
+});
+
+test('resolveScheduledShiftWindow anchors night shifts and 24h shifts accurately without false 12h penalties', () => {
+  // Night shift 20:00 - 08:00 checking in after midnight at 00:30 Cairo (22:30 UTC)
+  const nightEmp = { shift_start: '20:00', shift_end: '08:00', shift_mode: 'night_cross_day' };
+  const afterMidnightCheckIn = new Date('2026-03-10T22:30:00.000Z'); // 2026-03-11 00:30 Cairo
+  const nightWin = resolveScheduledShiftWindow(nightEmp, afterMidnightCheckIn);
+  assert.equal(nightWin.shiftDateKey, '2026-03-10');
+  assert.equal(nightWin.scheduledStartIso, '2026-03-10T18:00:00.000Z');
+  assert.equal(nightWin.scheduledEndIso, '2026-03-11T06:00:00.000Z');
+  assert.equal(nightWin.scheduledDurationMinutes, 720);
+
+  // Midnight shift 00:00 - 08:00 checking in 15m early at 23:45 Cairo on 2026-03-10
+  const midnightEmp = { shift_start: '00:00', shift_end: '08:00', shift_mode: 'standard' };
+  const earlyBeforeMidnight = new Date('2026-03-10T21:45:00.000Z'); // 2026-03-10 23:45 Cairo
+  const midWin = resolveScheduledShiftWindow(midnightEmp, earlyBeforeMidnight);
+  assert.equal(midWin.shiftDateKey, '2026-03-11');
+  assert.equal(midWin.scheduledStartIso, '2026-03-10T22:00:00.000Z');
+
+  // 24h shift 08:00 - 08:00
+  const guard24h = { shift_start: '08:00', shift_end: '08:00', shift_mode: 'shift_24h' };
+  const checkIn24 = new Date('2026-03-10T06:05:00.000Z'); // 08:05 Cairo
+  const win24 = resolveScheduledShiftWindow(guard24h, checkIn24);
+  assert.equal(win24.shiftDateKey, '2026-03-10');
+  assert.equal(win24.scheduledDurationMinutes, 1440);
+  assert.equal(win24.scheduledEndIso, '2026-03-11T06:00:00.000Z');
+  assert.equal(win24.shiftMode, 'shift_24h');
+});
+
+test('computeShiftMetrics calculates late, early arrival (capped 60), early leave, overtime, break deduction, and auto_closed rules', () => {
+  const schedStart = new Date('2026-03-10T06:00:00.000Z'); // 08:00 Cairo
+  const schedEnd = new Date('2026-03-10T18:00:00.000Z'); // 20:00 Cairo
+
+  // On time within 10m grace + 45m overtime + 30m break
+  const onTimeMetrics = computeShiftMetrics({
+    scheduledStartUtc: schedStart,
+    scheduledEndUtc: schedEnd,
+    actualCheckInUtc: new Date('2026-03-10T06:10:00.000Z'), // +10m (within grace)
+    actualCheckOutUtc: new Date('2026-03-10T18:45:00.000Z'), // +45m OT
+    totalBreakMinutes: 30,
+    autoClosed: false,
+  });
+  assert.equal(onTimeMetrics.lateMinutes, 0);
+  assert.equal(onTimeMetrics.earlyArrivalMinutes, 0);
+  assert.equal(onTimeMetrics.overtimeMinutes, 45);
+  assert.equal(onTimeMetrics.netWorkedMinutes, 755 - 30); // 755 gross - 30 break = 725
+  assert.equal(onTimeMetrics.punctualityStatus, 'on_time');
+  assert.equal(onTimeMetrics.autoCloseDeadlineIso, '2026-03-10T20:00:00.000Z');
+
+  // Early arrival capped at 60m & early leave
+  const earlyMetrics = computeShiftMetrics({
+    scheduledStartUtc: schedStart,
+    scheduledEndUtc: schedEnd,
+    actualCheckInUtc: new Date('2026-03-10T04:30:00.000Z'), // 90m early -> capped 60
+    actualCheckOutUtc: new Date('2026-03-10T17:40:00.000Z'), // 20m early leave
+    totalBreakMinutes: 0,
+  });
+  assert.equal(earlyMetrics.earlyArrivalMinutes, 60);
+  assert.equal(earlyMetrics.earlyLeaveMinutes, 20);
+  assert.equal(earlyMetrics.punctualityStatus, 'early');
+
+  // Late + autoClosed => overtime forced to 0 and status auto_closed
+  const autoClosedMetrics = computeShiftMetrics({
+    scheduledStartUtc: schedStart,
+    scheduledEndUtc: schedEnd,
+    actualCheckInUtc: new Date('2026-03-10T06:25:00.000Z'), // 25m late
+    actualCheckOutUtc: new Date('2026-03-10T20:00:00.000Z'), // +120m
+    totalBreakMinutes: 0,
+    autoClosed: true,
+  });
+  assert.equal(autoClosedMetrics.lateMinutes, 25);
+  assert.equal(autoClosedMetrics.overtimeMinutes, 0);
+  assert.equal(autoClosedMetrics.punctualityStatus, 'auto_closed');
+});
+
+test('isShiftOverdueForAutoCheckout respects auto_checkout_grace_minutes and open status', () => {
+  const openShift = {
+    status: 'open',
+    scheduled_end: '2026-03-10T18:00:00.000Z',
+    auto_closed: 0,
+  };
+  assert.equal(
+    isShiftOverdueForAutoCheckout(openShift, new Date('2026-03-10T19:59:59.000Z')),
+    false
+  );
+  assert.equal(
+    isShiftOverdueForAutoCheckout(openShift, new Date('2026-03-10T20:00:00.000Z')),
+    true
+  );
+  assert.equal(
+    isShiftOverdueForAutoCheckout(
+      openShift,
+      new Date('2026-03-10T19:00:00.000Z'),
+      { auto_checkout_grace_minutes: 60 }
+    ),
+    true
+  );
+  assert.equal(
+    isShiftOverdueForAutoCheckout(
+      { ...openShift, status: 'closed', check_out_at: '2026-03-10T18:00:00.000Z' },
+      new Date('2026-03-10T22:00:00.000Z')
+    ),
+    false
+  );
+});
+
+test('computeMonthlyEmployeeSummary produces calendar and bonus eligibility aggregates', () => {
+  const shifts = [];
+  // Generate 26 on-time shifts in March 2026 (skipping Fridays: 6, 13, 20, 27, plus 31)
+  const fridays = new Set(['2026-03-06', '2026-03-13', '2026-03-20', '2026-03-27']);
+  for (let d = 1; d <= 31; d++) {
+    const key = `2026-03-${String(d).padStart(2, '0')}`;
+    if (fridays.has(key)) continue;
+    if (d === 31) {
+      // Worked on a non-friday day too? Wait: 31 - 4 fridays = 27 workdays; skip day 31 as upcoming/off override
+      continue;
+    }
+    shifts.push({
+      shift_date_key: key,
+      status: 'closed',
+      punctuality_status: d === 2 ? 'early' : 'on_time',
+      late_minutes: 0,
+      early_arrival_minutes: d === 2 ? 15 : 0,
+      early_leave_minutes: 0,
+      overtime_minutes: d === 3 ? 30 : 0,
+      total_break_minutes: 20,
+      net_worked_minutes: 700,
+      scheduled_duration_minutes: 720,
+      auto_closed: 0,
+    });
+  }
+
+  const summary = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    shifts,
+    dayOffDefault: 'fri',
+    dayOffOverrides: [{ week_start_date: '2026-03-28', day_of_week: 'tue' }], // 2026-03-31 is Tuesday => scheduled off!
+    fromDateKey: '2026-03-01',
+    toDateKey: '2026-03-31',
+    todayDateKey: '2026-04-01',
+  });
+
+  assert.equal(summary.days.length, 31);
+  assert.equal(summary.daysPresent, 26);
+  assert.equal(summary.daysEarly, 1);
+  assert.equal(summary.daysOnTime, 25);
+  assert.equal(summary.daysLate, 0);
+  assert.equal(summary.daysAbsent, 0);
+  assert.equal(summary.daysScheduledOff, 5); // 4 Fridays + overridden Tue Mar 31
+  assert.equal(summary.totalOvertimeMinutes, 30);
+  assert.equal(summary.totalBreakMinutes, 26 * 20);
+  assert.equal(summary.punctualityScore, 100);
+  assert.equal(summary.bonusEligible, true);
+
+  // Worked-on-off day + exact 30m late boundary still bonus-eligible when daysPresent >= 26
+  const withWorkedOnOff = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00' },
+    shifts: [
+      ...shifts,
+      {
+        shift_date_key: '2026-03-06', // Friday (default day off)
+        status: 'closed',
+        punctuality_status: 'late',
+        late_minutes: 30,
+        net_worked_minutes: 690,
+      },
+    ],
+    dayOffDefault: 'fri',
+    dayOffOverrides: [{ week_start_date: '2026-03-28', day_of_week: 'tue' }],
+    fromDateKey: '2026-03-01',
+    toDateKey: '2026-03-31',
+    todayDateKey: '2026-04-01',
+  });
+  assert.equal(withWorkedOnOff.daysPresent, 27);
+  assert.equal(withWorkedOnOff.daysWorkedOnOff, 1);
+  assert.equal(withWorkedOnOff.daysScheduledOff, 4); // Mar 6 was worked, 3 Fridays + Mar 31 remained off
+  assert.equal(withWorkedOnOff.totalLateMinutes, 30);
+  assert.equal(withWorkedOnOff.bonusEligible, true);
+  assert.equal(
+    withWorkedOnOff.days.find((d) => d.dateKey === '2026-03-06')?.status,
+    'worked_on_off'
+  );
+
+  // Adding a late shift + absent day disqualifies bonus
+  const failed = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00' },
+    shifts: [
+      {
+        shift_date_key: '2026-03-01',
+        punctuality_status: 'late',
+        late_minutes: 45,
+        net_worked_minutes: 675,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-03-01',
+    toDateKey: '2026-03-03',
+    todayDateKey: '2026-03-04',
+  });
+  assert.equal(failed.daysPresent, 1);
+  assert.equal(failed.daysAbsent, 2);
+  assert.equal(failed.totalLateMinutes, 45);
+  assert.equal(failed.bonusEligible, false);
+  assert.ok(failed.bonusReason.includes('غياب'));
+});
+
+test('updated utils.ts functions use Cairo timezone and support 24h shifts', () => {
+  const utcEvening = new Date('2026-01-15T22:30:00.000Z'); // 2026-01-16 00:30:00 Cairo
+  assert.equal(getLocalDateKey(utcEvening), '2026-01-16');
+  assert.equal(getLocalTimeHMS(utcEvening), '00:30:00');
+  assert.equal(getPreviousDateKey('2026-03-01'), '2026-02-28');
+  assert.equal(getNextDateKey('2026-02-28'), '2026-03-01');
+
+  // 24h shift duration fix
+  assert.equal(computeShiftDurationHours('08:00', '08:00'), 24);
+  assert.equal(computeShiftDurationHours('08:00', '20:00', 'shift_24h'), 24);
+  assert.equal(computeShiftDurationHours('08:00', '20:00', 'flexible', 9), 9);
+  assert.equal(computeShiftDurationHours('09:00', '17:00'), 8);
+  assert.ok(formatShiftSummaryArabic('08:00', '08:00', 'shift_24h').includes('24 ساعة'));
+
+  // Cairo-safe computeLateMinutes
+  assert.equal(computeLateMinutes('08:00', new Date('2026-03-10T06:09:00.000Z')), 0);
+  assert.equal(computeLateMinutes('08:00', new Date('2026-03-10T06:15:00.000Z')), 15);
+  // Night shift 20:00 checking in at 00:30 Cairo (22:30Z) => 270m late, not 0!
+  assert.equal(computeLateMinutes('20:00', new Date('2026-03-10T22:30:00.000Z')), 270);
+
+  // Cooldown check in Cairo time
+  const avail = evaluateNextCheckInAvailability({
+    shiftStart: '08:00',
+    shiftEnd: '20:00',
+    lastCheckInAt: '2026-03-10T06:00:00.000Z',
+    lastCheckOutAt: '2026-03-10T18:00:00.000Z',
+    now: new Date('2026-03-10T19:00:00.000Z'),
+  });
+  assert.equal(avail.canCheckIn, false);
+  assert.equal(avail.windowOpenTimeStr, '06:00');
+});
+
+test('CJS build exports all attendance-engine and utils symbols cleanly', async () => {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const cjs = require('../dist/cjs/index.js');
+  assert.equal(cjs.DEFAULT_TIMEZONE, 'Africa/Cairo');
+  assert.equal(typeof cjs.getZonedParts, 'function');
+  assert.equal(typeof cjs.zonedWallTimeToUtcDate, 'function');
+  assert.equal(typeof cjs.resolveEmployeeShiftConfig, 'function');
+  assert.equal(typeof cjs.resolveScheduledShiftWindow, 'function');
+  assert.equal(typeof cjs.computeShiftMetrics, 'function');
+  assert.equal(typeof cjs.isShiftOverdueForAutoCheckout, 'function');
+  assert.equal(typeof cjs.computeMonthlyEmployeeSummary, 'function');
+  assert.equal(cjs.computeShiftDurationHours('08:00', '08:00'), 24);
+});
