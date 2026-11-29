@@ -1,10 +1,45 @@
 /**
- * ZayedMart V2 — Architectural Theme Descriptors (Single Source of Truth)
- * Drives real structural shell switching across AppShell, AmbientBackdrop,
- * TopBar, BottomNav, and shared components/ui/* primitives without ad-hoc theme conditionals.
+ * ZayedMart V5 — Architectural Theme Descriptors (Single Source of Truth)
+ * Drives shell layout, backdrop policy, surface styling, and motion across
+ * AppShell, AmbientBackdrop, TopBar, BottomNav, and shared components/ui/* primitives.
  */
 
 export const THEME_ARCHITECTURES = Object.freeze({
+  'zayed-fresh': Object.freeze({
+    id: 'zayed-fresh',
+    shell: Object.freeze({
+      headerLayout: 'fresh-clean',
+      bottomNavLayout: 'fresh-pill-dock',
+      headerDetached: false,
+      bottomNavDetached: false,
+      showBrandBar: false,
+      showLogoBox: true,
+      headerNavStyle: 'fresh-pill',
+      bottomNavIndicator: 'fresh-pill',
+      maxContentWidth: 'max-w-7xl',
+      mainPaddingClass: 'px-3.5 sm:px-6 py-4 sm:py-5',
+    }),
+    backdrop: Object.freeze({
+      variant: 'none',
+      supportsGlass: false,
+    }),
+    surfaces: Object.freeze({
+      architecture: 'stitch-fresh',
+      iconContainer: 'fresh-tonal',
+      kpiLayout: 'fresh-cards',
+      filterRailStyle: 'pill',
+      listDivider: 'divide-y divide-line-subtle',
+      buttonRadius: 'rounded-[var(--g-radius-btn)]',
+      headingWeight: 'font-bold',
+      labelWeight: 'font-semibold',
+      sectionGapClass: 'space-y-4',
+    }),
+    motion: Object.freeze({
+      pressClass: 'active:scale-[0.985]',
+      hoverLift: false,
+    }),
+  }),
+
   minimal: Object.freeze({
     id: 'minimal',
     shell: Object.freeze({
@@ -57,7 +92,7 @@ export const THEME_ARCHITECTURES = Object.freeze({
     }),
     backdrop: Object.freeze({
       variant: 'liquid-glass',
-      supportsGlass: true,
+      supportsGlass: false,
     }),
     surfaces: Object.freeze({
       architecture: 'optical-glass',
@@ -71,8 +106,8 @@ export const THEME_ARCHITECTURES = Object.freeze({
       sectionGapClass: 'space-y-5',
     }),
     motion: Object.freeze({
-      pressClass: 'active:scale-[0.97]',
-      hoverLift: true,
+      pressClass: 'active:scale-[0.975]',
+      hoverLift: false,
     }),
   }),
 
@@ -142,7 +177,7 @@ export const THEME_ARCHITECTURES = Object.freeze({
     }),
     motion: Object.freeze({
       pressClass: 'active:scale-[0.975]',
-      hoverLift: true,
+      hoverLift: false,
     }),
   }),
 
@@ -176,12 +211,12 @@ export const THEME_ARCHITECTURES = Object.freeze({
       sectionGapClass: 'space-y-4',
     }),
     motion: Object.freeze({
-      pressClass: 'active:scale-[0.97]',
-      hoverLift: true,
+      pressClass: 'active:scale-[0.975]',
+      hoverLift: false,
     }),
   }),
 });
 
 export function getThemeArchitecture(themeId) {
-  return THEME_ARCHITECTURES[themeId] || THEME_ARCHITECTURES.minimal;
+  return THEME_ARCHITECTURES[themeId] || THEME_ARCHITECTURES['zayed-fresh'];
 }

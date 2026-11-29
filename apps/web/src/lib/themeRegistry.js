@@ -1,7 +1,7 @@
 /**
- * ZayedMart V2 Theme & Display Registry — Single Source of Truth
- * 5 Mastercrafted Architectural Themes × Light & Dark (10 WCAG-verified palettes)
- * with safe legacy alias migration for removed bonus themes.
+ * ZayedMart V5 Theme & Display Registry — Single Source of Truth
+ * Mandatory default: `zayed-fresh` (Google Stitch White + Soft ZayedMart Green) in Light Mode,
+ * with lightweight zero-blur compatibility themes (`minimal`, `classic`, `modern`, `elegant`, `liquid-glass`).
  */
 
 export const LEGACY_THEME_MAP = Object.freeze({
@@ -12,19 +12,34 @@ export const LEGACY_THEME_MAP = Object.freeze({
 
 export const THEMES_REGISTRY = Object.freeze([
   Object.freeze({
+    id: 'zayed-fresh',
+    nameAr: 'زايد مارت الفاتح',
+    nameEn: 'Zayed Fresh',
+    category: 'core',
+    isDefault: true,
+    defaultFont: 'cairo',
+    supportsGlass: false,
+    metaLight: '#F6FAF7',
+    metaDark: '#0B120E',
+    lightStatusBar: true,
+    swatches: Object.freeze({
+      light: ['#F6FAF7', '#FFFFFF', '#22A05B', '#11442B'],
+      dark: ['#0B120E', '#121C16', '#34D37D', '#A7F3C9'],
+    }),
+  }),
+  Object.freeze({
     id: 'minimal',
     nameAr: 'البساطة',
     nameEn: 'Minimal',
     category: 'core',
-    isDefault: true,
     defaultFont: 'ibm',
     supportsGlass: false,
     metaLight: '#FFFFFF',
     metaDark: '#09090B',
     lightStatusBar: true,
     swatches: Object.freeze({
-      light: ['#FFFFFF', '#F4F4F5', '#18181B', '#24592E'],
-      dark: ['#09090B', '#18181B', '#FAFAFA', '#86D49B'],
+      light: ['#FFFFFF', '#F4F4F5', '#18181B', '#16A34A'],
+      dark: ['#09090B', '#18181B', '#FAFAFA', '#4ADE80'],
     }),
   }),
   Object.freeze({
@@ -38,23 +53,23 @@ export const THEMES_REGISTRY = Object.freeze([
     metaDark: '#131416',
     lightStatusBar: true,
     swatches: Object.freeze({
-      light: ['#F8FAFD', '#FFFFFF', '#0B57D0', '#146C2E'],
+      light: ['#F8FAFD', '#FFFFFF', '#0B57D0', '#16A34A'],
       dark: ['#131416', '#1D1F22', '#9FC5FF', '#81C995'],
     }),
   }),
   Object.freeze({
     id: 'liquid-glass',
-    nameAr: 'الزجاج السائل',
+    nameAr: 'سماوي خفيف',
     nameEn: 'Liquid Glass',
     category: 'core',
     defaultFont: 'readex',
-    supportsGlass: true,
-    metaLight: '#DCEEFF',
-    metaDark: '#040B1A',
+    supportsGlass: false,
+    metaLight: '#EAF3FF',
+    metaDark: '#081224',
     lightStatusBar: true,
     swatches: Object.freeze({
-      light: ['#DCEEFF', '#F4F9FF', '#005CC8', '#2DD4BF'],
-      dark: ['#040B1A', '#101B30', '#96D0FF', '#82F0FC'],
+      light: ['#EAF3FF', '#FFFFFF', '#005CC8', '#0284C7'],
+      dark: ['#081224', '#101C33', '#93C5FD', '#38BDF8'],
     }),
   }),
   Object.freeze({
@@ -132,7 +147,7 @@ export const GLASS_OPTIONS = Object.freeze([
 ]);
 
 export const DEFAULT_DISPLAY_PREFS = Object.freeze({
-  theme: 'minimal',
+  theme: 'zayed-fresh',
   modePref: 'light',
   fontFamily: 'auto',
   fontScale: 'scale-normal',
@@ -145,9 +160,9 @@ export const DEFAULT_DISPLAY_PREFS = Object.freeze({
 });
 
 export function normalizeThemeId(value) {
-  if (typeof value !== 'string') return 'minimal';
+  if (typeof value !== 'string') return 'zayed-fresh';
   const mapped = LEGACY_THEME_MAP[value] || value;
-  return THEME_MAP[mapped] ? mapped : 'minimal';
+  return THEME_MAP[mapped] ? mapped : 'zayed-fresh';
 }
 
 export function normalizeModePref(value) {
@@ -178,7 +193,7 @@ export function normalizeGlassMode(value, reducedBlurAlias) {
 }
 
 export function getThemeMetaColor(themeId, resolvedMode) {
-  const meta = THEME_MAP[normalizeThemeId(themeId)] || THEME_MAP.minimal;
+  const meta = THEME_MAP[normalizeThemeId(themeId)] || THEME_MAP['zayed-fresh'];
   const isDark = resolvedMode === 'dark';
   return {
     color: isDark ? meta.metaDark : meta.metaLight,
