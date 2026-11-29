@@ -272,6 +272,8 @@ export class BootstrapController {
     try {
       await this.db.withTransaction(async () => {
         await this.db.execute('DELETE FROM attendance_logs');
+        await this.db.execute('DELETE FROM attendance_shifts');
+        await this.db.execute('DELETE FROM attendance_requests');
         await this.db.execute('DELETE FROM truck_logs');
         await this.db.execute('DELETE FROM shortages');
         await this.db.execute('DELETE FROM notes');

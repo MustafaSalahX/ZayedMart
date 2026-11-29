@@ -1,9 +1,12 @@
 import { BadRequestException, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
   ALL_PERMISSIONS,
+  AttendancePolicyConfig,
   computeLateMinutes,
   computeShiftDurationHours,
+  computeShiftMetrics,
   DEFAULT_ROLE_PERMISSIONS,
+  DEFAULT_TIMEZONE,
   evaluateNextCheckInAvailability,
   formatShiftDurationArabic,
   getLocalDateKey,
@@ -11,11 +14,14 @@ import {
   getPreviousDateKey,
   getSaturdayWeekStart,
   getWeekdayCodeFromDateKey,
+  getZonedParts,
   inferDefaultRoleFromDepartment,
   inferScheduleTeam,
   isScheduleTeamGroup,
   isScheduleWeekday,
+  isShiftOverdueForAutoCheckout,
   normalizeDigits,
+  resolveScheduledShiftWindow,
   ROLES_METADATA,
   ScheduleTeamGroup,
   ScheduleWeekday,
@@ -40,6 +46,14 @@ import {
 } from '../common/crypto.util';
 import { AuthContext } from '../common/decorators';
 import { execSupabaseRpcBatch, execSupabaseRpcSql } from '../common/supabase-http.util';
+import {
+  backfillAttendanceShifts,
+  ensureV5Schema,
+  V5_ATTENDANCE_LOGS_COLUMNS,
+  V5_DEFAULT_BRANCH_ID,
+  V5_DDL_STATEMENTS,
+  V5_EMPLOYEES_COLUMNS,
+} from './schema-v5';
 
 export const VALID_THEMES = new Set([
   'classic',
@@ -172,6 +186,8 @@ export interface SchemaCapabilities {
   employeesAvatars: boolean;
   attendanceCctvMeta: boolean;
   walkiePresenceAvatar: boolean;
+  employeesV5: boolean;
+  attendanceLogsV5: boolean;
 }
 
 function convertPlaceholdersToPg(sql: string): string {
@@ -210,6 +226,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private profileAvatarsSqliteReady = false;
   private readonly authCache = new Map<string, { auth: AuthContext; expiresAt: number }>();
   private readonly decryptedPinCache = new Map<string, string>();
+  private readonly lastSweepByBranch = new Map<string, number>();
+  private readonly sweepInFlight = new Map<
+    string,
+    Promise<{ sweptCount: number; closedShiftIds: string[] }>
+  >();
 
   public storageMode: 'supabase_postgres' | 'sqlite_local';
   public readonly dbBootId: string = crypto.randomUUID();
@@ -222,6 +243,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     employeesAvatars: true,
     attendanceCctvMeta: true,
     walkiePresenceAvatar: true,
+    employeesV5: true,
+    attendanceLogsV5: true,
   };
 
   public get hasPendingSchemaMigration(): boolean {
@@ -230,7 +253,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       this.schemaCaps.rolePoliciesAvatars &&
       this.schemaCaps.employeesAvatars &&
       this.schemaCaps.attendanceCctvMeta &&
-      this.schemaCaps.walkiePresenceAvatar
+      this.schemaCaps.walkiePresenceAvatar &&
+      this.schemaCaps.employeesV5 &&
+      this.schemaCaps.attendanceLogsV5
     );
   }
 
@@ -387,7 +412,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM weekly_dayoff_overrides) AS do_ovr,
         (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM dayoff_swap_requests) AS do_swp,
         (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM system_users) AS usr,
-        (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM role_policies) AS rp`,
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM role_policies) AS rp,
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM attendance_requests) AS att_req,
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM attendance_shifts) AS att_shf,
+        (SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), '') FROM custom_roles) AS c_roles`,
       [targetDate, targetDate, targetDate, targetDate, targetDate]
     );
     const cacheEpoch = String(row?.epoch || '2026-11-06-clean-v2');
@@ -406,6 +434,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       row?.do_swp || '',
       row?.usr || '',
       row?.rp || '',
+      row?.att_req || '',
+      row?.att_shf || '',
+      row?.c_roles || '',
     ].join('|');
 
     return {
@@ -868,6 +899,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       )`,
       ...SCHEDULE_DDL_STATEMENTS,
       ...PROFILE_AVATARS_DDL_STATEMENTS,
+      ...V5_DDL_STATEMENTS,
     ];
 
     if (this.sqliteDb) {
@@ -890,11 +922,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         const rows = this.useSupabaseRpc
           ? (
               await execSupabaseRpcSql<{ key: string; value: string }>(
-                "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44')"
+                "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5')"
               )
             ).rows
           : await this.queryAll<{ key: string; value: string }>(
-              "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44')"
+              "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5')"
             );
         const secretRow = rows.find((r) => r.key === 'session_hmac_secret');
         if (secretRow?.value) {
@@ -936,6 +968,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ) {
             await this.ensureRoleProfilesV43Migration().catch(() => {});
           }
+          const v5TablesMigrated = rows.find((r) => r.key === 'migration_v5_tables');
+          if (
+            v5TablesMigrated?.value !== 'done' ||
+            !this.schemaCaps.employeesV5 ||
+            !this.schemaCaps.attendanceLogsV5
+          ) {
+            await ensureV5Schema(this as any).catch(() => {});
+          }
           const migratedWalkie = rows.find((r) => r.key === 'migration_rbac_walkie_v38');
           const migratedScheduleRbac = rows.find((r) => r.key === 'migration_rbac_schedule_v41');
           const migratedStrictAttendance = rows.find(
@@ -944,13 +984,19 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           const migratedProfileSelf = rows.find(
             (r) => r.key === 'migration_rbac_profile_self_v43'
           );
+          const migratedRbacV5 = rows.find((r) => r.key === 'migration_rbac_v5');
           if (
             migratedWalkie?.value !== 'done' ||
             migratedScheduleRbac?.value !== 'done' ||
             migratedStrictAttendance?.value !== 'done' ||
-            migratedProfileSelf?.value !== 'done'
+            migratedProfileSelf?.value !== 'done' ||
+            migratedRbacV5?.value !== 'done'
           ) {
             await this.ensureRolePoliciesUpToDate(new Date().toISOString()).catch(() => {});
+          }
+          const shiftsBackfilled = rows.find((r) => r.key === 'migration_attendance_shifts_v5');
+          if (shiftsBackfilled?.value !== 'done') {
+            await backfillAttendanceShifts(this as any).catch(() => {});
           }
           await this.refreshSchemaCapabilities();
           return;
@@ -1013,8 +1059,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const nowIso = new Date().toISOString();
     await this.ensureCctvVerifyV42Migration();
     await this.ensureRoleProfilesV43Migration();
+    await ensureV5Schema(this as any).catch(() => {});
     await this.refreshSchemaCapabilities();
     await this.ensureRolePoliciesUpToDate(nowIso);
+    await backfillAttendanceShifts(this as any).catch(() => {});
 
     // Ensure default Owner ('123') exists
     const ownerRow = await this.queryOne<{ id: string }>(
@@ -1104,6 +1152,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
             'cctv_note',
           ]),
           walkiePresenceAvatar: hasAll(colsByTable.get('walkie_presence'), ['avatar_url']),
+          employeesV5: hasAll(
+            colsByTable.get('employees'),
+            V5_EMPLOYEES_COLUMNS.map(([col]) => col)
+          ),
+          attendanceLogsV5: hasAll(
+            colsByTable.get('attendance_logs'),
+            V5_ATTENDANCE_LOGS_COLUMNS.map(([col]) => col)
+          ),
         };
       }
     } catch {
@@ -1545,6 +1601,107 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
       await this.upsertSetting('migration_rbac_profile_self_v43', 'done');
     }
+
+    const migratedRbacV5 = await this.queryOne<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'migration_rbac_v5'"
+    );
+    if (migratedRbacV5?.value !== 'done') {
+      const hrDefaultPerms = [
+        'attendance:read',
+        'attendance:write',
+        'attendance:self_request',
+        'attendance:hr_review',
+        'attendance:policy_manage',
+        'staff:manage',
+        'schedule:read',
+        'schedule:manage',
+        'schedule:swap_request',
+        'reports:view',
+        'reports:export',
+        'audit:view',
+        'records:manage',
+        'profile:view',
+        'profile:edit_self',
+        'chat:read',
+        'chat:write',
+      ];
+      const accountantDefaultPerms = [
+        'attendance:read',
+        'attendance:self_request',
+        'payroll:read',
+        'payroll:manage',
+        'payroll:export',
+        'reports:view',
+        'reports:export',
+        'profile:view',
+        'profile:edit_self',
+        'chat:read',
+        'chat:write',
+      ];
+      await this.execute(
+        `INSERT INTO role_policies (role, permissions_json, avatar_url, avatar_preset, avatar_color, updated_at)
+         VALUES ('hr', ?, '', '', '#0F766E', ?) ON CONFLICT (role) DO NOTHING`,
+        [JSON.stringify(hrDefaultPerms), nowIso]
+      ).catch(() => {});
+      await this.execute(
+        `INSERT INTO role_policies (role, permissions_json, avatar_url, avatar_preset, avatar_color, updated_at)
+         VALUES ('accountant', ?, '', '', '#1D4ED8', ?) ON CONFLICT (role) DO NOTHING`,
+        [JSON.stringify(accountantDefaultPerms), nowIso]
+      ).catch(() => {});
+
+      await this.mergeRolePolicyPermissions(
+        {
+          owner: [
+            'attendance:self_request',
+            'attendance:requests_approve',
+            'attendance:hr_review',
+            'attendance:policy_manage',
+            'payroll:read',
+            'payroll:manage',
+            'payroll:export',
+            'roles:manage',
+          ],
+          manager: [
+            'attendance:self_request',
+            'attendance:requests_approve',
+            'attendance:hr_review',
+            'attendance:policy_manage',
+            'payroll:read',
+            'payroll:manage',
+            'payroll:export',
+            'roles:manage',
+            'profile:view',
+            'profile:edit_self',
+          ],
+          supervisor: [
+            'attendance:self_request',
+            'attendance:requests_approve',
+            'profile:view',
+            'profile:edit_self',
+          ],
+          security: [
+            'attendance:kiosk',
+            'attendance:requests_approve',
+            'attendance:self_request',
+            'profile:view',
+            'profile:edit_self',
+          ],
+          cctv: [
+            'attendance:kiosk',
+            'attendance:requests_approve',
+            'attendance:self_request',
+            'profile:view',
+            'profile:edit_self',
+          ],
+          cashier: ['attendance:self_request', 'profile:view', 'profile:edit_self'],
+          hall: ['attendance:self_request', 'profile:view', 'profile:edit_self'],
+          warehouse: ['attendance:self_request', 'profile:view', 'profile:edit_self'],
+          delivery: ['attendance:self_request', 'profile:view', 'profile:edit_self'],
+        },
+        nowIso
+      );
+      await this.upsertSetting('migration_rbac_v5', 'done');
+    }
   }
 
   async getSettingsMap(): Promise<Record<string, string>> {
@@ -1577,6 +1734,17 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (role === 'owner') {
       return ALL_PERMISSIONS.map((p) => p.id);
     }
+
+    if (!ROLES_METADATA[role]) {
+      const customRoleRow = await this.queryOne<{ is_active: number }>(
+        'SELECT is_active FROM custom_roles WHERE id = ? LIMIT 1',
+        [role]
+      ).catch(() => null);
+      if (customRoleRow && Number(customRoleRow.is_active) === 0) {
+        return [];
+      }
+    }
+
     let basePerms: string[] = [];
     const row = await this.queryOne<{ permissions_json: string }>(
       'SELECT permissions_json FROM role_policies WHERE role = ?',
@@ -1604,6 +1772,243 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     }
 
     return Array.from(new Set([...basePerms, ...customPerms]));
+  }
+
+  async getAttendancePolicy(
+    branchId: string = V5_DEFAULT_BRANCH_ID
+  ): Promise<AttendancePolicyConfig & Record<string, any>> {
+    const cleanBranch = String(branchId || V5_DEFAULT_BRANCH_ID).trim() || V5_DEFAULT_BRANCH_ID;
+    const defaults = {
+      id: 'default',
+      branch_id: cleanBranch,
+      name: 'سياسة الحضور الافتراضية',
+      late_grace_minutes: 10,
+      early_arrival_min_minutes: 5,
+      overtime_min_minutes: 15,
+      early_leave_min_minutes: 10,
+      auto_checkout_grace_minutes: 120,
+      max_break_minutes: 30,
+      bonus_perfect_attendance_days: 26,
+      bonus_max_late_minutes_month: 30,
+      overtime_rate_multiplier: 1.5,
+      request_timestamp_mode: 'employee_submit',
+    };
+
+    try {
+      const row = await this.queryOne<any>(
+        `SELECT * FROM attendance_policies
+         WHERE branch_id = ? OR id = 'default'
+         ORDER BY CASE WHEN branch_id = ? AND id <> 'default' THEN 0 WHEN branch_id = ? THEN 1 ELSE 2 END
+         LIMIT 1`,
+        [cleanBranch, cleanBranch, cleanBranch]
+      );
+      if (!row) return defaults;
+      return {
+        ...defaults,
+        ...row,
+        late_grace_minutes: Number(row.late_grace_minutes ?? defaults.late_grace_minutes),
+        early_arrival_min_minutes: Number(
+          row.early_arrival_min_minutes ?? defaults.early_arrival_min_minutes
+        ),
+        overtime_min_minutes: Number(row.overtime_min_minutes ?? defaults.overtime_min_minutes),
+        early_leave_min_minutes: Number(
+          row.early_leave_min_minutes ?? defaults.early_leave_min_minutes
+        ),
+        auto_checkout_grace_minutes: Number(
+          row.auto_checkout_grace_minutes ?? defaults.auto_checkout_grace_minutes
+        ),
+        max_break_minutes: Number(row.max_break_minutes ?? defaults.max_break_minutes),
+        bonus_perfect_attendance_days: Number(
+          row.bonus_perfect_attendance_days ?? defaults.bonus_perfect_attendance_days
+        ),
+        bonus_max_late_minutes_month: Number(
+          row.bonus_max_late_minutes_month ?? defaults.bonus_max_late_minutes_month
+        ),
+        overtime_rate_multiplier: Number(
+          row.overtime_rate_multiplier ?? defaults.overtime_rate_multiplier
+        ),
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  async sweepOverdueOpenShifts(
+    branchId: string = V5_DEFAULT_BRANCH_ID,
+    options?: { force?: boolean }
+  ): Promise<{ sweptCount: number; closedShiftIds: string[] }> {
+    const cleanBranch = String(branchId || V5_DEFAULT_BRANCH_ID).trim() || V5_DEFAULT_BRANCH_ID;
+    const nowMs = Date.now();
+    const lastSweep = this.lastSweepByBranch.get(cleanBranch) || 0;
+    if (!options?.force && nowMs - lastSweep < 60_000) {
+      return { sweptCount: 0, closedShiftIds: [] };
+    }
+
+    const existingFlight = this.sweepInFlight.get(cleanBranch);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const runSweep = async (): Promise<{ sweptCount: number; closedShiftIds: string[] }> => {
+      try {
+        this.lastSweepByBranch.set(cleanBranch, Date.now());
+        const policy = await this.getAttendancePolicy(cleanBranch);
+        const openShifts = await this.queryAll<any>(
+          `SELECT * FROM attendance_shifts
+           WHERE status IN ('open', 'on_break') AND (branch_id = ? OR ? = 'main')`,
+          [cleanBranch, cleanBranch]
+        ).catch(() => []);
+
+        if (openShifts.length === 0) {
+          return { sweptCount: 0, closedShiftIds: [] };
+        }
+
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const autoCloseReason =
+          'إغلاق تلقائي لانتهاء الشفت (+2 ساعة سماحية) — نسيان تسجيل الانصراف';
+        const closedShiftIds: string[] = [];
+
+        for (const shift of openShifts) {
+          const normalizedForCheck = { ...shift, status: 'open' };
+          if (!isShiftOverdueForAutoCheckout(normalizedForCheck, now, policy)) {
+            continue;
+          }
+
+          const schedStartIso =
+            shift.scheduled_start || shift.check_in_at || nowIso;
+          const durMin = Number(shift.scheduled_duration_minutes || 720);
+          const schedEndIso =
+            shift.scheduled_end ||
+            new Date(new Date(schedStartIso).getTime() + durMin * 60000).toISOString();
+
+          const metrics = computeShiftMetrics({
+            scheduledStartUtc: schedStartIso,
+            scheduledEndUtc: schedEndIso,
+            actualCheckInUtc: shift.check_in_at || schedStartIso,
+            actualCheckOutUtc: schedEndIso,
+            totalBreakMinutes: Number(shift.total_break_minutes || 0),
+            autoClosed: true,
+            policy,
+          });
+
+          const checkOutLogId = crypto.randomUUID();
+          const outParts = getZonedParts(new Date(schedEndIso), DEFAULT_TIMEZONE);
+          const shiftBranch = String(shift.branch_id || cleanBranch || V5_DEFAULT_BRANCH_ID);
+
+          if (this.schemaCaps.attendanceLogsV5 && this.schemaCaps.attendanceCctvMeta) {
+            await this.execute(
+              `INSERT INTO attendance_logs (
+                id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
+                late_minutes, allowed_break_minutes, break_duration_minutes, break_reason,
+                note, proof_url, recorded_by, verified_by_cctv, verified_at,
+                verified_by, cctv_status, cctv_observed_time, cctv_note,
+                branch_id, shift_id, source, request_id, auto_closed, synced
+              ) VALUES (?, ?, ?, ?, 'check_out', ?, ?, ?, 0, 0, 0, '', ?, '', 'النظام (إغلاق تلقائي)', 0, '', '', 'pending', '', '', ?, ?, 'auto_checkout', '', 1, 1)`,
+              [
+                checkOutLogId,
+                shift.employee_id,
+                shift.employee_name || '',
+                shift.department || '',
+                schedEndIso,
+                outParts.dateKey,
+                shift.shift_date_key || outParts.dateKey,
+                autoCloseReason,
+                shiftBranch,
+                shift.id,
+              ]
+            );
+          } else if (this.schemaCaps.attendanceCctvMeta) {
+            await this.execute(
+              `INSERT INTO attendance_logs (
+                id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
+                late_minutes, allowed_break_minutes, break_duration_minutes, break_reason,
+                note, proof_url, recorded_by, verified_by_cctv, verified_at,
+                verified_by, cctv_status, cctv_observed_time, cctv_note, synced
+              ) VALUES (?, ?, ?, ?, 'check_out', ?, ?, ?, 0, 0, 0, '', ?, '', 'النظام (إغلاق تلقائي)', 0, '', '', 'pending', '', '', 1)`,
+              [
+                checkOutLogId,
+                shift.employee_id,
+                shift.employee_name || '',
+                shift.department || '',
+                schedEndIso,
+                outParts.dateKey,
+                shift.shift_date_key || outParts.dateKey,
+                autoCloseReason,
+              ]
+            );
+          } else {
+            await this.execute(
+              `INSERT INTO attendance_logs (
+                id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
+                late_minutes, allowed_break_minutes, break_duration_minutes, break_reason,
+                note, proof_url, recorded_by, verified_by_cctv, verified_at, synced
+              ) VALUES (?, ?, ?, ?, 'check_out', ?, ?, ?, 0, 0, 0, '', ?, '', 'النظام (إغلاق تلقائي)', 0, '', 1)`,
+              [
+                checkOutLogId,
+                shift.employee_id,
+                shift.employee_name || '',
+                shift.department || '',
+                schedEndIso,
+                outParts.dateKey,
+                shift.shift_date_key || outParts.dateKey,
+                autoCloseReason,
+              ]
+            );
+          }
+
+          await this.execute(
+            `UPDATE attendance_shifts
+             SET check_out_at = ?,
+                 check_out_log_id = ?,
+                 status = 'auto_closed',
+                 punctuality_status = 'auto_closed',
+                 late_minutes = ?,
+                 early_arrival_minutes = ?,
+                 early_leave_minutes = ?,
+                 overtime_minutes = 0,
+                 net_worked_minutes = ?,
+                 auto_closed = 1,
+                 auto_close_reason = ?,
+                 needs_hr_review = 1,
+                 updated_at = ?
+             WHERE id = ? AND status IN ('open', 'on_break')`,
+            [
+              schedEndIso,
+              checkOutLogId,
+              metrics.lateMinutes,
+              metrics.earlyArrivalMinutes,
+              metrics.earlyLeaveMinutes,
+              metrics.netWorkedMinutes,
+              autoCloseReason,
+              nowIso,
+              shift.id,
+            ]
+          );
+
+          await this.recordAuditLog({
+            userId: 'system',
+            userName: 'النظام (إغلاق تلقائي)',
+            role: 'system',
+            action: 'إغلاق تلقائي لوردية مفتوحة',
+            details: `الموظف "${shift.employee_name || shift.employee_id}" (${shift.department || ''}) — شفت ${shift.shift_date_key} — ${autoCloseReason}`,
+            severity: 'warning',
+          });
+
+          closedShiftIds.push(shift.id);
+        }
+
+        return { sweptCount: closedShiftIds.length, closedShiftIds };
+      } catch {
+        return { sweptCount: 0, closedShiftIds: [] };
+      } finally {
+        this.sweepInFlight.delete(cleanBranch);
+      }
+    };
+
+    const promise = runSweep();
+    this.sweepInFlight.set(cleanBranch, promise);
+    return promise;
   }
 
   async recordAuditLog({
@@ -2388,7 +2793,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   async findOpenShiftForEmployee(employeeId: string, refDate: Date = new Date()) {
+    const emp = await this.queryOne<any>('SELECT * FROM employees WHERE id = ? LIMIT 1', [
+      employeeId,
+    ]).catch(() => null);
+    const branchId = String(emp?.branch_id || V5_DEFAULT_BRANCH_ID).trim() || V5_DEFAULT_BRANCH_ID;
+    await this.sweepOverdueOpenShifts(branchId).catch(() => {});
+
     const refIso = refDate.toISOString();
+    const openShiftRow = await this.queryOne<any>(
+      `SELECT * FROM attendance_shifts
+       WHERE employee_id = ? AND status IN ('open', 'on_break')
+       ORDER BY check_in_at DESC LIMIT 1`,
+      [employeeId]
+    ).catch(() => null);
+
     const recentLogs = await this.queryAll<any>(
       'SELECT * FROM attendance_logs WHERE employee_id = ? AND timestamp <= ? ORDER BY timestamp DESC LIMIT 15',
       [employeeId, refIso]
@@ -2397,17 +2815,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (recentLogs.length === 0) {
       return {
         isOpen: false,
-        shiftDateKey: getLocalDateKey(refDate),
+        shiftDateKey: getLocalDateKey(refDate, DEFAULT_TIMEZONE),
         latestLog: null,
         checkInLog: null,
+        shiftId: null as string | null,
       };
     }
 
     const latestLog = recentLogs[0];
-    const elapsedHours =
-      (refDate.getTime() - new Date(latestLog.timestamp).getTime()) / (3600 * 1000);
-
-    if (latestLog.action_type !== 'check_out' && elapsedHours <= 22) {
+    if (latestLog.action_type !== 'check_out') {
       let checkInLog: any = null;
       for (const l of recentLogs) {
         if (l.action_type === 'check_out') break;
@@ -2416,25 +2832,45 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           break;
         }
       }
-      const shiftDateKey =
-        checkInLog?.shift_date_key ||
-        checkInLog?.date_key ||
-        latestLog.shift_date_key ||
-        latestLog.date_key ||
-        getLocalDateKey(refDate);
-      return {
-        isOpen: true,
-        shiftDateKey,
-        latestLog,
-        checkInLog,
-      };
+
+      const policy = await this.getAttendancePolicy(branchId);
+      let isOverdue = false;
+      if (openShiftRow) {
+        isOverdue = isShiftOverdueForAutoCheckout({ ...openShiftRow, status: 'open' }, refDate, policy);
+      } else {
+        const anchorIso = checkInLog?.timestamp || latestLog.timestamp;
+        const win = resolveScheduledShiftWindow(emp, new Date(anchorIso), DEFAULT_TIMEZONE);
+        isOverdue = isShiftOverdueForAutoCheckout(
+          { status: 'open', scheduled_end: win.scheduledEndIso },
+          refDate,
+          policy
+        );
+      }
+
+      if (!isOverdue) {
+        const shiftDateKey =
+          openShiftRow?.shift_date_key ||
+          checkInLog?.shift_date_key ||
+          checkInLog?.date_key ||
+          latestLog.shift_date_key ||
+          latestLog.date_key ||
+          getLocalDateKey(refDate, DEFAULT_TIMEZONE);
+        return {
+          isOpen: true,
+          shiftDateKey,
+          latestLog,
+          checkInLog,
+          shiftId: (openShiftRow?.id || latestLog.shift_id || null) as string | null,
+        };
+      }
     }
 
     return {
       isOpen: false,
-      shiftDateKey: getLocalDateKey(refDate),
+      shiftDateKey: getLocalDateKey(refDate, DEFAULT_TIMEZONE),
       latestLog,
       checkInLog: null,
+      shiftId: null as string | null,
     };
   }
 
@@ -2454,6 +2890,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     allowed_break_minutes = 0,
     break_reason = '',
     allow_reopen_shift = false,
+    source = 'direct',
+    request_id = '',
+    auto_closed = 0,
     actorUser = null,
     ip = '',
   }: {
@@ -2472,21 +2911,28 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     allowed_break_minutes?: number | string;
     break_reason?: string;
     allow_reopen_shift?: boolean;
+    source?: string;
+    request_id?: string;
+    auto_closed?: boolean | number;
     actorUser?: any;
     ip?: string;
   }) {
     if (requestedId) {
-      const existingById = await this.queryOne(
+      const existingById = await this.queryOne<any>(
         'SELECT * FROM attendance_logs WHERE id = ? LIMIT 1',
         [String(requestedId)]
       );
       if (existingById) return existingById;
     }
 
+    const branchId = String(emp?.branch_id || V5_DEFAULT_BRANCH_ID).trim() || V5_DEFAULT_BRANCH_ID;
+    await this.sweepOverdueOpenShifts(branchId).catch(() => {});
+
     const eventDate = timestamp ? new Date(timestamp) : new Date();
     const isoTime = eventDate.toISOString();
-    const dateKey = getLocalDateKey(eventDate);
+    const dateKey = getLocalDateKey(eventDate, DEFAULT_TIMEZONE);
     const openShift = await this.findOpenShiftForEmployee(emp.id, eventDate);
+    const policy = await this.getAttendancePolicy(branchId);
 
     // Strict Attendance State Machine Validation (when not replaying a historical offline timestamp)
     if (!timestamp) {
@@ -2534,9 +2980,12 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
             const availability = evaluateNextCheckInAvailability({
               shiftStart: emp.shift_start,
               shiftEnd: emp.shift_end,
+              shiftMode: emp.shift_mode,
+              shiftDurationHours: emp.shift_duration_hours,
               lastCheckInAt: lastCheckIn?.timestamp || null,
               lastCheckOutAt: openShift.latestLog.timestamp,
               now: eventDate,
+              timeZone: DEFAULT_TIMEZONE,
             });
             if (!availability.canCheckIn) {
               throw new BadRequestException(availability.lockReasonArabic);
@@ -2546,14 +2995,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
+    const schedWindow = resolveScheduledShiftWindow(emp, eventDate, DEFAULT_TIMEZONE);
     const shiftDateKey =
       action_type === 'check_in'
         ? allow_reopen_shift && openShift.latestLog?.shift_date_key
           ? openShift.latestLog.shift_date_key
-          : dateKey
+          : schedWindow.shiftDateKey
         : openShift.isOpen
         ? openShift.shiftDateKey
-        : dateKey;
+        : schedWindow.shiftDateKey;
+
+    const checkInMetrics = computeShiftMetrics({
+      scheduledStartUtc: schedWindow.scheduledStartUtc,
+      scheduledEndUtc: schedWindow.scheduledEndUtc,
+      actualCheckInUtc: eventDate,
+      policy,
+    });
 
     let lateMinutes = 0;
     if (action_type === 'check_in') {
@@ -2562,12 +3019,12 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         [emp.id, dateKey, shiftDateKey]
       );
       if (!existingCheckIn) {
-        lateMinutes = computeLateMinutes(emp.shift_start, eventDate);
+        lateMinutes = checkInMetrics.lateMinutes;
       }
     }
 
     const settings = await this.getSettingsMap();
-    const defaultMaxBreak = Number(settings.max_break_minutes || 30);
+    const defaultMaxBreak = Number(policy.max_break_minutes || settings.max_break_minutes || 30);
     let finalAllowedBreak = 0;
     let finalBreakDuration = 0;
     let finalBreakReason = String(break_reason || '').trim().slice(0, 120);
@@ -2620,14 +3077,99 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const finalVerifiedFlag = isAutoConfirmed && finalCctvStatus === 'confirmed' ? 1 : 0;
     const finalVerifiedAt = isAutoConfirmed ? isoTime : '';
     const finalVerifiedBy = isAutoConfirmed ? String(verified_by || recorded_by || '').trim() : '';
-    const localHHMM = getLocalTimeHMS(eventDate).slice(0, 5);
+    const localHHMM = getLocalTimeHMS(eventDate, DEFAULT_TIMEZONE).slice(0, 5);
     const finalObservedTime = isAutoConfirmed
       ? String(cctv_observed_time || '').trim().slice(0, 20) || localHHMM
       : '';
     const finalCctvNote = isAutoConfirmed ? String(cctv_note || '').trim().slice(0, 300) : '';
 
+    // Resolve or allocate shiftId before inserting attendance_logs
+    let shiftId = '';
+    let existingShiftRow: any = null;
+    try {
+      if (action_type === 'check_in') {
+        if (allow_reopen_shift) {
+          existingShiftRow = await this.queryOne<any>(
+            `SELECT * FROM attendance_shifts
+             WHERE employee_id = ? AND shift_date_key = ?
+             ORDER BY created_at DESC LIMIT 1`,
+            [emp.id, shiftDateKey]
+          );
+        }
+        shiftId = existingShiftRow?.id || crypto.randomUUID();
+      } else {
+        if (openShift.shiftId) {
+          existingShiftRow = await this.queryOne<any>(
+            'SELECT * FROM attendance_shifts WHERE id = ? LIMIT 1',
+            [openShift.shiftId]
+          );
+        }
+        if (!existingShiftRow) {
+          existingShiftRow = await this.queryOne<any>(
+            `SELECT * FROM attendance_shifts
+             WHERE employee_id = ? AND status IN ('open', 'on_break')
+             ORDER BY check_in_at DESC LIMIT 1`,
+            [emp.id]
+          );
+        }
+        if (!existingShiftRow) {
+          existingShiftRow = await this.queryOne<any>(
+            `SELECT * FROM attendance_shifts
+             WHERE employee_id = ? AND shift_date_key = ?
+             ORDER BY created_at DESC LIMIT 1`,
+            [emp.id, shiftDateKey]
+          );
+        }
+        shiftId = existingShiftRow?.id || crypto.randomUUID();
+      }
+    } catch {
+      shiftId = crypto.randomUUID();
+    }
+
     const attLogId = requestedId ? String(requestedId) : crypto.randomUUID();
-    if (this.schemaCaps.attendanceCctvMeta) {
+    const cleanSource = String(source || 'direct').trim() || 'direct';
+    const cleanReqId = String(request_id || '').trim();
+    const cleanAutoClosed = auto_closed ? 1 : 0;
+
+    if (this.schemaCaps.attendanceLogsV5 && this.schemaCaps.attendanceCctvMeta) {
+      await this.execute(
+        `INSERT INTO attendance_logs (
+          id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
+          late_minutes, allowed_break_minutes, break_duration_minutes, break_reason,
+          note, proof_url, recorded_by, verified_by_cctv, verified_at,
+          verified_by, cctv_status, cctv_observed_time, cctv_note,
+          branch_id, shift_id, source, request_id, auto_closed, synced
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+        [
+          attLogId,
+          emp.id,
+          emp.name,
+          emp.department,
+          action_type,
+          isoTime,
+          dateKey,
+          shiftDateKey,
+          lateMinutes,
+          finalAllowedBreak,
+          finalBreakDuration,
+          finalBreakReason,
+          finalNote,
+          proof_url,
+          recorded_by,
+          finalVerifiedFlag,
+          finalVerifiedAt,
+          finalVerifiedBy,
+          finalCctvStatus,
+          finalObservedTime,
+          finalCctvNote,
+          branchId,
+          shiftId,
+          cleanSource,
+          cleanReqId,
+          cleanAutoClosed,
+        ]
+      );
+    } else if (this.schemaCaps.attendanceCctvMeta) {
       await this.execute(
         `INSERT INTO attendance_logs (
           id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
@@ -2688,6 +3230,168 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    // Maintain attendance_shifts rollup record
+    try {
+      const nowIso = new Date().toISOString();
+      if (action_type === 'check_in') {
+        if (existingShiftRow) {
+          await this.execute(
+            `UPDATE attendance_shifts
+             SET check_out_at = '',
+                 check_out_log_id = '',
+                 status = 'open',
+                 auto_closed = 0,
+                 auto_close_reason = '',
+                 needs_hr_review = 0,
+                 updated_at = ?
+             WHERE id = ?`,
+            [nowIso, shiftId]
+          );
+        } else {
+          await this.execute(
+            `INSERT INTO attendance_shifts (
+              id, branch_id, employee_id, employee_name, department, shift_date_key, shift_mode,
+              scheduled_start, scheduled_end, scheduled_duration_minutes, check_in_at, check_out_at,
+              status, punctuality_status, late_minutes, early_arrival_minutes, early_leave_minutes,
+              overtime_minutes, total_break_minutes, net_worked_minutes, auto_closed, auto_close_reason,
+              needs_hr_review, check_in_log_id, check_out_log_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 'open', ?, ?, ?, 0, 0, 0, 0, 0, '', 0, ?, '', ?, ?)
+            ON CONFLICT (id) DO NOTHING`,
+            [
+              shiftId,
+              branchId,
+              emp.id,
+              emp.name,
+              emp.department,
+              shiftDateKey,
+              schedWindow.shiftMode,
+              schedWindow.scheduledStartIso,
+              schedWindow.scheduledEndIso,
+              schedWindow.scheduledDurationMinutes,
+              isoTime,
+              checkInMetrics.punctualityStatus,
+              lateMinutes,
+              checkInMetrics.earlyArrivalMinutes,
+              attLogId,
+              nowIso,
+              nowIso,
+            ]
+          );
+        }
+      } else if (action_type === 'break_start') {
+        if (existingShiftRow) {
+          await this.execute('UPDATE attendance_shifts SET updated_at = ? WHERE id = ?', [
+            nowIso,
+            shiftId,
+          ]);
+        }
+      } else if (action_type === 'break_end') {
+        if (existingShiftRow) {
+          await this.execute(
+            `UPDATE attendance_shifts
+             SET total_break_minutes = COALESCE(total_break_minutes, 0) + ?,
+                 updated_at = ?
+             WHERE id = ?`,
+            [finalBreakDuration, nowIso, shiftId]
+          );
+        }
+      } else if (action_type === 'check_out') {
+        const updatedBreakMinutes =
+          Number(existingShiftRow?.total_break_minutes || 0) + finalBreakDuration;
+        const schedStartForOut =
+          existingShiftRow?.scheduled_start || schedWindow.scheduledStartIso;
+        const schedEndForOut = existingShiftRow?.scheduled_end || schedWindow.scheduledEndIso;
+        const actualInForOut =
+          existingShiftRow?.check_in_at || openShift.checkInLog?.timestamp || isoTime;
+
+        const outMetrics = computeShiftMetrics({
+          scheduledStartUtc: schedStartForOut,
+          scheduledEndUtc: schedEndForOut,
+          actualCheckInUtc: actualInForOut,
+          actualCheckOutUtc: eventDate,
+          totalBreakMinutes: updatedBreakMinutes,
+          autoClosed: Boolean(cleanAutoClosed),
+          policy,
+        });
+
+        const finalStatus = cleanAutoClosed ? 'auto_closed' : 'closed';
+        if (existingShiftRow) {
+          await this.execute(
+            `UPDATE attendance_shifts
+             SET check_out_at = ?,
+                 check_out_log_id = ?,
+                 status = ?,
+                 punctuality_status = ?,
+                 late_minutes = ?,
+                 early_arrival_minutes = ?,
+                 early_leave_minutes = ?,
+                 overtime_minutes = ?,
+                 total_break_minutes = ?,
+                 net_worked_minutes = ?,
+                 auto_closed = ?,
+                 updated_at = ?
+             WHERE id = ?`,
+            [
+              isoTime,
+              attLogId,
+              finalStatus,
+              outMetrics.punctualityStatus,
+              existingShiftRow.late_minutes ?? outMetrics.lateMinutes,
+              existingShiftRow.early_arrival_minutes ?? outMetrics.earlyArrivalMinutes,
+              outMetrics.earlyLeaveMinutes,
+              outMetrics.overtimeMinutes,
+              updatedBreakMinutes,
+              outMetrics.netWorkedMinutes,
+              cleanAutoClosed,
+              nowIso,
+              shiftId,
+            ]
+          );
+        } else {
+          await this.execute(
+            `INSERT INTO attendance_shifts (
+              id, branch_id, employee_id, employee_name, department, shift_date_key, shift_mode,
+              scheduled_start, scheduled_end, scheduled_duration_minutes, check_in_at, check_out_at,
+              status, punctuality_status, late_minutes, early_arrival_minutes, early_leave_minutes,
+              overtime_minutes, total_break_minutes, net_worked_minutes, auto_closed, auto_close_reason,
+              needs_hr_review, check_in_log_id, check_out_log_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+            ON CONFLICT (id) DO NOTHING`,
+            [
+              shiftId,
+              branchId,
+              emp.id,
+              emp.name,
+              emp.department,
+              shiftDateKey,
+              schedWindow.shiftMode,
+              schedStartForOut,
+              schedEndForOut,
+              outMetrics.scheduledDurationMinutes,
+              actualInForOut,
+              isoTime,
+              finalStatus,
+              outMetrics.punctualityStatus,
+              outMetrics.lateMinutes,
+              outMetrics.earlyArrivalMinutes,
+              outMetrics.earlyLeaveMinutes,
+              outMetrics.overtimeMinutes,
+              updatedBreakMinutes,
+              outMetrics.netWorkedMinutes,
+              cleanAutoClosed,
+              cleanAutoClosed ? 1 : 0,
+              openShift.checkInLog?.id || '',
+              attLogId,
+              nowIso,
+              nowIso,
+            ]
+          );
+        }
+      }
+    } catch {
+      // non-fatal if attendance_shifts not yet provisioned
+    }
+
     const actionArabicMap: Record<string, string> = {
       check_in: 'حضور',
       break_start: `بدء استراحة (${finalAllowedBreak} دقيقة)`,
@@ -2716,13 +3420,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     if (inserted && !this.schemaCaps.attendanceCctvMeta) {
       return {
         ...inserted,
+        shift_id: inserted.shift_id || shiftId,
         verified_by: finalVerifiedBy,
         cctv_status: finalCctvStatus,
         cctv_observed_time: finalObservedTime,
         cctv_note: finalCctvNote,
       };
     }
-    return inserted;
+    return inserted ? { ...inserted, shift_id: inserted.shift_id || shiftId } : inserted;
   }
 
   async ensureCatalogProduct({
@@ -2987,9 +3692,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     auth: AuthContext | null,
     cloudRealtimeConfig?: Record<string, any>
   ) {
-    const targetDate = dateKey || getLocalDateKey();
-    const prevDate = getPreviousDateKey(targetDate);
-    const todayKey = getLocalDateKey();
+    await this.sweepOverdueOpenShifts().catch(() => {});
+
+    const targetDate = dateKey || getLocalDateKey(new Date(), DEFAULT_TIMEZONE);
+    const prevDate = getPreviousDateKey(targetDate, DEFAULT_TIMEZONE);
+    const todayKey = getLocalDateKey(new Date(), DEFAULT_TIMEZONE);
     const weekStartDate = getSaturdayWeekStart(targetDate);
     const todayWeekday = getWeekdayCodeFromDateKey(targetDate);
     const isInternalSnap = !auth;
@@ -2997,10 +3704,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const canAttendance =
       isInternalSnap ||
       auth!.has('attendance:self') ||
+      auth!.has('attendance:self_request') ||
       auth!.has('attendance:read') ||
       auth!.has('attendance:write') ||
       auth!.has('attendance:verify') ||
       auth!.has('attendance:kiosk') ||
+      auth!.has('attendance:requests_approve') ||
+      auth!.has('attendance:hr_review') ||
       auth!.has('staff:manage') ||
       auth!.has('reports:view');
 
@@ -3314,6 +4024,40 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       profileAvatarsMap
     );
 
+    const [
+      customRolesRows,
+      activeBranchRow,
+      attendancePolicy,
+      pendingRequestsCountRow,
+      pendingAutoClosedRow,
+    ] = await Promise.all([
+      this.queryAll<any>(
+        'SELECT * FROM custom_roles WHERE is_active = 1 ORDER BY created_at ASC'
+      ).catch(() => []),
+      this.queryOne<any>("SELECT * FROM branches WHERE id = 'main' LIMIT 1").catch(() => null),
+      this.getAttendancePolicy(V5_DEFAULT_BRANCH_ID),
+      this.queryOne<{ cnt: number }>(
+        "SELECT COUNT(*) AS cnt FROM attendance_requests WHERE status = 'pending'"
+      ).catch(() => ({ cnt: 0 })),
+      this.queryOne<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM attendance_shifts WHERE auto_closed = 1 AND needs_hr_review = 1'
+      ).catch(() => ({ cnt: 0 })),
+    ]);
+
+    const activeBranch = activeBranchRow || {
+      id: V5_DEFAULT_BRANCH_ID,
+      code: 'MAIN',
+      name: settings.branch_name || 'زايد مارت — الفرع الرئيسي',
+      timezone: DEFAULT_TIMEZONE,
+      brand_primary_color: '#22A05B',
+      logo_url: '',
+      address: '',
+      is_active: 1,
+    };
+    const pendingAttendanceRequestsCount = Number(pendingRequestsCountRow?.cnt || 0);
+    const pendingAutoClosedCount = Number(pendingAutoClosedRow?.cnt || 0);
+    const empById = new Map<string, any>(employees.map((e) => [e.id, e]));
+
     let attendanceLogs: any[] = [];
     if (canAttendance) {
       const prevByEmp = new Map<string, any[]>();
@@ -3327,18 +4071,27 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         mergedById.set(l.id, l);
       }
 
-      const nowMs = Date.now();
-      for (const [, empPrevLogs] of prevByEmp.entries()) {
+      const nowDate = new Date();
+      for (const [empId, empPrevLogs] of prevByEmp.entries()) {
         const lastPrev = empPrevLogs[empPrevLogs.length - 1];
         if (!lastPrev) continue;
         const touchedTargetDate = empPrevLogs.some((l) => l.date_key === targetDate);
-        const lastPrevDateObj = new Date(lastPrev.timestamp);
-        const isNightOrEveningOnPrev = lastPrevDateObj.getHours() >= 14;
-        const isStillOpenFromYesterday =
-          lastPrev.action_type !== 'check_out' &&
-          ((targetDate === todayKey &&
-            (nowMs - lastPrevDateObj.getTime()) / (3600 * 1000) <= 22) ||
-            isNightOrEveningOnPrev);
+        let isStillOpenFromYesterday = false;
+        if (lastPrev.action_type !== 'check_out' && targetDate === todayKey) {
+          const emp = empById.get(empId);
+          const checkInPrev =
+            empPrevLogs.find((l) => l.action_type === 'check_in') || lastPrev;
+          const prevWin = resolveScheduledShiftWindow(
+            emp,
+            new Date(checkInPrev.timestamp),
+            DEFAULT_TIMEZONE
+          );
+          isStillOpenFromYesterday = !isShiftOverdueForAutoCheckout(
+            { status: 'open', scheduled_end: prevWin.scheduledEndIso },
+            nowDate,
+            attendancePolicy
+          );
+        }
 
         if (touchedTargetDate || isStillOpenFromYesterday) {
           const lastShiftKey = lastPrev.shift_date_key || lastPrev.date_key;
@@ -3497,16 +4250,25 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           )
         : 0;
 
-      const shiftDurationHours = computeShiftDurationHours(emp.shift_start, emp.shift_end);
+      const shiftDurationHours = computeShiftDurationHours(
+        emp.shift_start,
+        emp.shift_end,
+        emp.shift_mode,
+        emp.shift_duration_hours
+      );
       const shiftDurationLabel = formatShiftDurationArabic(shiftDurationHours);
       const scheduledShiftMinutes = Math.round(shiftDurationHours * 60);
       const netWorkedMinutes = Math.max(0, shiftDurationMinutes - totalBreakMinutes);
+      const overtimeThreshold = Number(attendancePolicy?.overtime_min_minutes ?? 15);
+      const earlyLeaveThreshold = Number(attendancePolicy?.early_leave_min_minutes ?? 10);
       const overtimeMinutes =
-        currentStatus === 'checked_out' && netWorkedMinutes > scheduledShiftMinutes + 15
+        currentStatus === 'checked_out' &&
+        !Number(checkOutLog?.auto_closed) &&
+        netWorkedMinutes >= scheduledShiftMinutes + overtimeThreshold
           ? netWorkedMinutes - scheduledShiftMinutes
           : 0;
       const earlyLeaveMinutes =
-        currentStatus === 'checked_out' && netWorkedMinutes + 15 < scheduledShiftMinutes
+        currentStatus === 'checked_out' && netWorkedMinutes + earlyLeaveThreshold <= scheduledShiftMinutes
           ? scheduledShiftMinutes - netWorkedMinutes
           : 0;
 
@@ -3515,8 +4277,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ? evaluateNextCheckInAvailability({
               shiftStart: emp.shift_start,
               shiftEnd: emp.shift_end,
+              shiftMode: emp.shift_mode,
+              shiftDurationHours: emp.shift_duration_hours,
               lastCheckInAt: firstCheckIn ? firstCheckIn.timestamp : null,
               lastCheckOutAt: checkOutLog ? checkOutLog.timestamp : null,
+              timeZone: DEFAULT_TIMEZONE,
             })
           : {
               canCheckIn: currentStatus === 'absent',
@@ -3648,6 +4413,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           max_break_minutes: Number(settings.max_break_minutes || 30),
           max_unload_minutes: Number(settings.max_unload_minutes || 60),
         },
+        customRoles: customRolesRows,
+        activeBranch,
+        attendancePolicy,
         employees: enrichedEmployees,
         attendanceLogs: [],
         suppliers: [],
@@ -3670,6 +4438,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           scheduledOffCount: 0,
           pendingDayOffSwapsCount: 0,
           totalPendingSwapsCount: 0,
+          pendingAttendanceRequestsCount: 0,
+          pendingAutoClosedCount: 0,
           lateCount: 0,
           unverifiedAttendanceCount: 0,
           mismatchAttendanceCount: 0,
@@ -3806,7 +4576,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         : null;
       const selfShiftHours = computeShiftDurationHours(
         empRow?.shift_start || '08:00',
-        empRow?.shift_end || '20:00'
+        empRow?.shift_end || '20:00',
+        empRow?.shift_mode,
+        empRow?.shift_duration_hours
       );
 
       const rolePolicySelf = rolePoliciesByRole.get(auth.user.role) || null;
@@ -3980,6 +4752,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
             ? new Date().toISOString()
             : settings.last_cloud_sync || '',
       },
+      customRoles: customRolesRows,
+      activeBranch,
+      attendancePolicy,
       employees: canAttendance ? enrichedEmployees : [],
       attendanceLogs: canReadAttendanceLogs ? attendanceLogs : [],
       suppliers: canTrucks ? suppliers : canSeeSupplierDirectory ? suppliers : [],
@@ -4021,6 +4796,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         scheduledOffCount: canAttendance ? scheduledOffCount : 0,
         pendingDayOffSwapsCount,
         totalPendingSwapsCount: pendingDayOffSwaps.length,
+        pendingAttendanceRequestsCount,
+        pendingAutoClosedCount,
         lateCount: canReadAttendanceLogs ? lateCount : 0,
         unverifiedAttendanceCount: canReadAttendanceLogs ? unverifiedAttendanceCount : 0,
         mismatchAttendanceCount: canReadAttendanceLogs ? mismatchAttendanceCount : 0,
