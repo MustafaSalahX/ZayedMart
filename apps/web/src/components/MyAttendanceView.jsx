@@ -300,8 +300,12 @@ export default function MyAttendanceView({
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleSync = () => loadMine({ silent: true });
+    window.addEventListener('zayed:attendance-requests-updated', handleSync);
     window.addEventListener('zayed:store-changed', handleSync);
-    return () => window.removeEventListener('zayed:store-changed', handleSync);
+    return () => {
+      window.removeEventListener('zayed:attendance-requests-updated', handleSync);
+      window.removeEventListener('zayed:store-changed', handleSync);
+    };
   }, [loadMine]);
 
   const fallbackEmp = useMemo(() => {
@@ -509,7 +513,7 @@ export default function MyAttendanceView({
           <button
             type="button"
             onClick={() => loadMine()}
-            className="text-xs font-bold underline shrink-0 bg-transparent border-0 text-current cursor-pointer min-h-[36px] px-1"
+            className="text-xs font-bold underline shrink-0 bg-transparent border-0 text-current cursor-pointer min-h-[44px] px-2"
           >
             إعادة المحاولة
           </button>

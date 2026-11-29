@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_TIMEZONE, getZonedParts } from '@zayed-mart/shared';
-import MyAttendanceView from './MyAttendanceView.jsx';
 import ProofUploader from './ProofUploader.jsx';
 import SecurityRequestsQueue from './SecurityRequestsQueue.jsx';
 import VoiceMicButton from './VoiceMicButton.jsx';
+
+const MyAttendanceView = React.lazy(() => import('./MyAttendanceView.jsx'));
 import {
   Badge,
   BottomSheet,
@@ -892,23 +893,25 @@ export default function AttendanceView({
 
   if (!canSeeGate) {
     return (
-      <MyAttendanceView
-        authUser={
-          myProfile
-            ? {
-                ...myProfile,
-                role: actorRole,
-                display_name: myProfile.display_name || actorName,
-              }
-            : { display_name: actorName, role: actorRole }
-        }
-        myProfile={myProfile}
-        employees={employees}
-        attendanceLogs={attendanceLogs}
-        maxBreakMinutes={maxBreakMinutes}
-        onRefresh={onRefresh}
-        onToast={onToast}
-      />
+      <Suspense fallback={<SkeletonList rows={4} />}>
+        <MyAttendanceView
+          authUser={
+            myProfile
+              ? {
+                  ...myProfile,
+                  role: actorRole,
+                  display_name: myProfile.display_name || actorName,
+                }
+              : { display_name: actorName, role: actorRole }
+          }
+          myProfile={myProfile}
+          employees={employees}
+          attendanceLogs={attendanceLogs}
+          maxBreakMinutes={maxBreakMinutes}
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
+      </Suspense>
     );
   }
 
@@ -1350,23 +1353,25 @@ export default function AttendanceView({
       </div>
 
       {gateTab === 'my_attendance' ? (
-        <MyAttendanceView
-          authUser={
-            myProfile
-              ? {
-                  ...myProfile,
-                  role: actorRole,
-                  display_name: myProfile.display_name || actorName,
-                }
-              : { display_name: actorName, role: actorRole }
-          }
-          myProfile={myProfile}
-          employees={employees}
-          attendanceLogs={attendanceLogs}
-          maxBreakMinutes={maxBreakMinutes}
-          onRefresh={onRefresh}
-          onToast={onToast}
-        />
+        <Suspense fallback={<SkeletonList rows={4} />}>
+          <MyAttendanceView
+            authUser={
+              myProfile
+                ? {
+                    ...myProfile,
+                    role: actorRole,
+                    display_name: myProfile.display_name || actorName,
+                  }
+                : { display_name: actorName, role: actorRole }
+            }
+            myProfile={myProfile}
+            employees={employees}
+            attendanceLogs={attendanceLogs}
+            maxBreakMinutes={maxBreakMinutes}
+            onRefresh={onRefresh}
+            onToast={onToast}
+          />
+        </Suspense>
       ) : (
         <>
           {/* Live Security & CCTV Self-Request Approval Queue */}

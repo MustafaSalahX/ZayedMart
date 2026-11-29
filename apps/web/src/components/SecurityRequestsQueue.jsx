@@ -211,11 +211,13 @@ export default function SecurityRequestsQueue({
     const pollId = setInterval(() => fetchPending({ silent: true }), 15000);
     const handleStoreChanged = () => fetchPending({ silent: true });
     if (typeof window !== 'undefined') {
+      window.addEventListener('zayed:attendance-requests-updated', handleStoreChanged);
       window.addEventListener('zayed:store-changed', handleStoreChanged);
     }
     return () => {
       clearInterval(pollId);
       if (typeof window !== 'undefined') {
+        window.removeEventListener('zayed:attendance-requests-updated', handleStoreChanged);
         window.removeEventListener('zayed:store-changed', handleStoreChanged);
       }
     };
