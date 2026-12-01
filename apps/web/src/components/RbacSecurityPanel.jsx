@@ -58,6 +58,8 @@ const ROLE_ICON_OPTIONS = [
   { id: 'shopping_basket', label: 'صالة' },
   { id: 'cleaning_services', label: 'نظافة' },
   { id: 'kitchen', label: 'مخبز' },
+  { id: 'skillet', label: 'مطبخ / شيف' },
+  { id: 'support_agent', label: 'خدمة عملاء' },
   { id: 'ac_unit', label: 'تجميد' },
   { id: 'star', label: 'مميز' },
   { id: 'bolt', label: 'سريع' },
@@ -74,6 +76,12 @@ const QUICK_ROLE_PRESETS = [
   { role: 'supervisor', label: 'مشرف', color: ROLE_DEFAULT_COLORS.supervisor || '#0B57D0' },
   { role: 'warehouse', label: 'مخزن', color: ROLE_DEFAULT_COLORS.warehouse || '#8430CE' },
   { role: 'delivery', label: 'دليفري', color: ROLE_DEFAULT_COLORS.delivery || '#C26401' },
+  {
+    role: 'customer_service',
+    label: 'خدمة العملاء',
+    color: ROLE_DEFAULT_COLORS.customer_service || '#0284C7',
+  },
+  { role: 'chef', label: 'شيف / مطبخ', color: ROLE_DEFAULT_COLORS.chef || '#EA580C' },
   { role: 'kiosk', label: 'كشك', color: ROLE_DEFAULT_COLORS.kiosk || '#4E5661' },
 ];
 
@@ -86,6 +94,7 @@ const MATRIX_GROUPS_CONFIG = [
       'attendance:self',
       'attendance:self_request',
       'attendance:read',
+      'attendance:mark_absent',
       'schedule:read',
       'schedule:swap_request',
     ],
@@ -143,6 +152,18 @@ const MATRIX_GROUPS_CONFIG = [
     ],
   },
   {
+    id: 'chef_ops',
+    title: 'المطبخ والشيفات',
+    icon: 'skillet',
+    permIds: ['chef:read', 'chef:write'],
+  },
+  {
+    id: 'cs_ops',
+    title: 'خدمة العملاء',
+    icon: 'support_agent',
+    permIds: ['cs:read', 'cs:write'],
+  },
+  {
     id: 'admin_security',
     title: 'الإدارة والأمان',
     icon: 'admin_panel_settings',
@@ -169,6 +190,7 @@ const PERMISSION_DESCRIPTIONS = {
   'attendance:kiosk': 'فتح واستخدام شاشة كشك تسجيل الحضور باللمس وكود QR',
   'attendance:read': 'الاطلاع على جدول الحضور اليومي وحالة البريك الحالية',
   'attendance:write': 'تسجيل الحضور والانصراف لجميع الموظفين وتحديد مدة الاستراحة',
+  'attendance:mark_absent': 'تغييب الموظفين غير الحاضرين رسمياً مع تحديد السبب وإمكانية إلغاء الغياب',
   'attendance:requests_approve': 'قبول أو تعديل وقت أو رفض طلبات الحضور والبريك المعلقة',
   'attendance:verify': 'تأكيد أو تسجيل تعارض مطابقة الحضور عبر كاميرات المراقبة',
   'attendance:hr_review': 'مراجعة واعتماد الورديات المغلقة تلقائياً والتأخيرات في شاشة HR',
@@ -188,6 +210,10 @@ const PERMISSION_DESCRIPTIONS = {
   'shortages:read': 'عرض قائمة نواقص الصالة ومقترحات الأصناف الجديدة',
   'shortages:write': 'إضافة أصناف ناقصة أو اقتراحات أصناف جديدة وتحديد الكمية',
   'shortages:manage': 'اعتماد توفير النواقص وإدارة كتالوج الأصناف',
+  'chef:read': 'عرض لوحة التحضير اليومي وطلبات العملاء الخاصة وسجلات المطبخ',
+  'chef:write': 'إدارة مهام التحضير وطلب خامات المطبخ وتسجيل الصلاحية والهالك والنظافة',
+  'cs:read': 'عرض تذاكر وشكاوى وطلبات خدمة العملاء وحالات المتابعة',
+  'cs:write': 'إنشاء ومتابعة وحل تذاكر العملاء وتحويلها للمطبخ أو النواقص',
   'notes:read': 'عرض ملاحظات ووقائع الكاشير والصالة والأمن',
   'notes:write': 'تسجيل ملاحظات جديدة أو بلاغات وردية',
   'notes:resolve': 'إغلاق الملاحظات المفتوحة بعد المعالجة',
@@ -847,6 +873,8 @@ export default function RbacSecurityPanel({
       { id: 'security', label: 'الأمن' },
       { id: 'supervisor', label: 'المشرفون' },
       { id: 'cctv', label: 'الكاميرات' },
+      { id: 'customer_service', label: 'خدمة العملاء' },
+      { id: 'chef', label: 'الشيف' },
     ];
     for (const cr of customRolesList) {
       base.push({ id: cr.id, label: cr.shortLabel || cr.label });
