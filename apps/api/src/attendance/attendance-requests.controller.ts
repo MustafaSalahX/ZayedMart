@@ -40,6 +40,17 @@ const REQUEST_TYPE_ARABIC: Record<string, string> = {
   check_out: 'طلب انصراف',
 };
 const HHMM_OR_HMS_REGEX = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+const REOPEN_NEW_SHIFT_TAG = '[إعادة فتح - شفت جديد]';
+const EXTRA_SHIFT_TAG = '[شفت إضافي]';
+const LEGACY_EXTRA_SHIFT_TAG = '[شفت ثاني]';
+
+function stripShiftTags(raw: unknown): string {
+  return String(raw || '')
+    .replaceAll(REOPEN_NEW_SHIFT_TAG, '')
+    .replaceAll(EXTRA_SHIFT_TAG, '')
+    .replaceAll(LEGACY_EXTRA_SHIFT_TAG, '')
+    .trim();
+}
 
 @Controller('api/attendance-requests')
 export class AttendanceRequestsController {
@@ -113,8 +124,21 @@ export class AttendanceRequestsController {
         });
       }
 
+      const rawRequestedMode = String(body?.check_in_mode || '').trim();
+      const reqCheckInMode: 'normal' | 'reopen_new_shift' | 'extra_shift' =
+        requestType !== 'check_in'
+          ? 'normal'
+          : rawRequestedMode === 'reopen_new_shift' || rawRequestedMode === 'extra_shift'
+          ? rawRequestedMode
+          : Boolean(body?.allow_reopen_shift)
+          ? 'reopen_new_shift'
+          : Boolean(body?.is_extra_shift)
+          ? 'extra_shift'
+          : 'normal';
+
       const now = new Date();
       const openShift = await this.db.findOpenShiftForEmployee(emp.id, now);
+      let isPostCheckoutAutoReopen = false;
       if (openShift.isOpen) {
         const lastAction = openShift.latestLog?.action_type;
         if (lastAction === 'break_start') {
@@ -157,14 +181,16 @@ export class AttendanceRequestsController {
           });
         }
         if (requestType === 'check_in' && openShift.latestLog?.action_type === 'check_out') {
-          const isExtraShift = Boolean(body?.is_extra_shift);
-          if (isExtraShift) {
+          if (reqCheckInMode === 'reopen_new_shift' || reqCheckInMode === 'extra_shift') {
+            isPostCheckoutAutoReopen = true;
             const secsSinceOut =
               (now.getTime() - new Date(openShift.latestLog.timestamp).getTime()) / 1000;
             if (secsSinceOut < 60 && !String(body?.employee_note || '').trim()) {
               return res.status(400).json({
                 error:
-                  'تم تسجيل انصرافك للتو منذ أقل من دقيقة — يرجى كتابة سبب الشفت الثاني أو الانتظار دقيقة',
+                  reqCheckInMode === 'reopen_new_shift'
+                    ? 'تم تسجيل انصرافك للتو منذ أقل من دقيقة — يرجى كتابة سبب إعادة الفتح أو الانتظار دقيقة'
+                    : 'تم تسجيل انصرافك للتو منذ أقل من دقيقة — يرجى كتابة سبب الشفت الإضافي أو الانتظار دقيقة',
               });
             }
           } else {
@@ -207,13 +233,16 @@ export class AttendanceRequestsController {
         breakReason = String(body?.break_reason || '').trim().slice(0, 180);
       }
       let employeeNote = String(body?.employee_note || '').trim().slice(0, 300);
-      if (
-        requestType === 'check_in' &&
-        (Boolean(body?.is_extra_shift) ||
-          (!openShift.isOpen && openShift.latestLog?.action_type === 'check_out'))
-      ) {
-        if (!employeeNote.includes('[شفت ثاني]')) {
-          employeeNote = employeeNote ? `[شفت ثاني] ${employeeNote}` : '[شفت ثاني] طلب حضور شفت إضافي';
+      if (requestType === 'check_in' && (isPostCheckoutAutoReopen || reqCheckInMode !== 'normal')) {
+        const cleanBodyNote = stripShiftTags(employeeNote);
+        if (reqCheckInMode === 'reopen_new_shift') {
+          employeeNote = cleanBodyNote
+            ? `${REOPEN_NEW_SHIFT_TAG} ${cleanBodyNote}`
+            : `${REOPEN_NEW_SHIFT_TAG} طلب إعادة فتح — بدء شفت جديد`;
+        } else if (reqCheckInMode === 'extra_shift') {
+          employeeNote = cleanBodyNote
+            ? `${EXTRA_SHIFT_TAG} ${cleanBodyNote}`
+            : `${EXTRA_SHIFT_TAG} طلب حضور شفت إضافي`;
         }
         employeeNote = employeeNote.slice(0, 300);
       }
@@ -385,6 +414,7 @@ export class AttendanceRequestsController {
             openShift.isOpen && openShift.latestLog?.action_type === 'break_start'
           ),
           canRequestExtraShift,
+          canRequestNewShift: canRequestExtraShift,
           completedShiftsTodayCount: Number(completedShiftsRow?.cnt || 0),
           shiftDateKey: openShift.shiftDateKey,
           latestLog: openShift.latestLog,
@@ -628,14 +658,43 @@ export class AttendanceRequestsController {
       const autoVerified = auth.has('attendance:verify');
       const effectiveIso = effectiveDate.toISOString();
 
-      let isExtraShiftApprove = false;
+      let resolvedCheckInMode: 'normal' | 'reopen_new_shift' | 'extra_shift' = 'normal';
+      let approvedNote = String(reqRow.employee_note || '').trim();
       if (reqRow.request_type === 'check_in') {
-        if (String(reqRow.employee_note || '').includes('[شفت ثاني]')) {
-          isExtraShiftApprove = true;
+        const requestedOverrideMode = String(body?.check_in_mode || '').trim();
+        const empNoteStr = String(reqRow.employee_note || '');
+        if (
+          requestedOverrideMode === 'reopen_new_shift' ||
+          requestedOverrideMode === 'extra_shift'
+        ) {
+          resolvedCheckInMode = requestedOverrideMode;
+          const baseClean = stripShiftTags(empNoteStr);
+          approvedNote =
+            resolvedCheckInMode === 'reopen_new_shift'
+              ? `${REOPEN_NEW_SHIFT_TAG}${baseClean ? ` ${baseClean}` : ' طلب إعادة فتح — بدء شفت جديد'}`
+              : `${EXTRA_SHIFT_TAG}${baseClean ? ` ${baseClean}` : ' طلب حضور شفت إضافي'}`;
+        } else if (empNoteStr.includes(REOPEN_NEW_SHIFT_TAG)) {
+          resolvedCheckInMode = 'reopen_new_shift';
+        } else if (
+          empNoteStr.includes(EXTRA_SHIFT_TAG) ||
+          empNoteStr.includes(LEGACY_EXTRA_SHIFT_TAG)
+        ) {
+          resolvedCheckInMode = 'extra_shift';
         } else {
           const openCheck = await this.db.findOpenShiftForEmployee(emp.id, effectiveDate);
           if (!openCheck.isOpen && openCheck.latestLog?.action_type === 'check_out') {
-            isExtraShiftApprove = true;
+            const avail = evaluateNextCheckInAvailability({
+              shiftStart: emp.shift_start,
+              shiftEnd: emp.shift_end,
+              shiftMode: emp.shift_mode,
+              shiftDurationHours: emp.shift_duration_hours,
+              lastCheckInAt: null,
+              lastCheckOutAt: openCheck.latestLog.timestamp,
+              now: effectiveDate,
+            });
+            if (!avail.canCheckIn) {
+              resolvedCheckInMode = 'reopen_new_shift';
+            }
           }
         }
       }
@@ -644,7 +703,7 @@ export class AttendanceRequestsController {
         emp,
         action_type: reqRow.request_type,
         timestamp: effectiveIso,
-        note: reqRow.employee_note || reviewNote,
+        note: approvedNote || reviewNote,
         recorded_by: `${auth.actorLabel} (موافقة طلب)`,
         autoVerified,
         verified_by: autoVerified ? auth.actorLabel : '',
@@ -655,7 +714,9 @@ export class AttendanceRequestsController {
             ? effectiveBreakMinutes
             : reqRow.requested_break_minutes,
         break_reason: effectiveBreakReason,
-        extra_shift: isExtraShiftApprove,
+        allow_reopen_shift: resolvedCheckInMode === 'reopen_new_shift',
+        extra_shift: resolvedCheckInMode === 'extra_shift',
+        check_in_mode: resolvedCheckInMode,
         source: 'self_request',
         request_id: reqRow.id,
         actorUser: auth.user,

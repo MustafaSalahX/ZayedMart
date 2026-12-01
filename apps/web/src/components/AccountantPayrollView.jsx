@@ -613,19 +613,31 @@ export default function AccountantPayrollView({
                         </TableCell>
 
                         <TableCell className="num-ltr text-xs">
-                          <span className="font-semibold text-success">
-                            {row.daysPresent ?? 0}
-                          </span>
-                          <span className="text-ink-muted"> / </span>
-                          <span
-                            className={
-                              Number(row.daysAbsent || 0) > 0
-                                ? 'font-semibold text-danger'
-                                : 'text-ink-muted'
-                            }
-                          >
-                            {row.daysAbsent ?? 0}
-                          </span>
+                          <div>
+                            <span className="font-semibold text-success">
+                              {row.daysPresent ?? 0}
+                            </span>
+                            <span className="text-ink-muted"> / </span>
+                            <span
+                              className={
+                                Number(row.daysAbsent || 0) > 0
+                                  ? 'font-semibold text-danger'
+                                  : 'text-ink-muted'
+                              }
+                            >
+                              {row.daysAbsent ?? 0}
+                            </span>
+                          </div>
+                          {(Number(row.countedShiftDays ?? row.daysPresent ?? 0) !==
+                            Number(row.daysPresent ?? 0) ||
+                            Number(row.extraShiftsCount || 0) > 0) && (
+                            <div className="text-[11px] text-ink-muted mt-0.5">
+                              ({row.countedShiftDays ?? row.daysPresent ?? 0} وردية)
+                              {Number(row.extraShiftsCount || 0) > 0
+                                ? ` · +${row.extraShiftsCount} إضافي`
+                                : ''}
+                            </div>
+                          )}
                         </TableCell>
 
                         <TableCell className="num-ltr text-xs font-medium text-ink">
@@ -785,6 +797,13 @@ export default function AccountantPayrollView({
                             {row.department || '—'} ·{' '}
                             <span className="num-ltr">
                               {row.daysPresent ?? 0} حضور / {row.daysAbsent ?? 0} غياب
+                              {Number(row.countedShiftDays ?? row.daysPresent ?? 0) !==
+                              Number(row.daysPresent ?? 0)
+                                ? ` · (${row.countedShiftDays} وردية)`
+                                : ''}
+                              {Number(row.extraShiftsCount || 0) > 0
+                                ? ` · +${row.extraShiftsCount} إضافي`
+                                : ''}
                             </span>
                           </div>
                         </div>

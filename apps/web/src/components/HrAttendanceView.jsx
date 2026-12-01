@@ -1239,6 +1239,18 @@ export default function HrAttendanceView({
                                     {emp.daysExcusedAbsence ?? 0}
                                   </span>
                                 </div>
+                                {(Number(emp.countedShiftDays ?? emp.daysPresent ?? 0) !==
+                                  Number(emp.daysPresent ?? 0) ||
+                                  Number(emp.extraShiftsCount || 0) > 0) && (
+                                  <div className="text-[11px] text-ink-muted num-ltr mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                    <span>({emp.countedShiftDays ?? emp.daysPresent ?? 0} وردية)</span>
+                                    {Number(emp.extraShiftsCount || 0) > 0 && (
+                                      <span className="text-warning font-semibold">
+                                        +{emp.extraShiftsCount} إضافي
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </TableCell>
 
                               <TableCell className="num-ltr font-semibold text-ink">
@@ -1444,6 +1456,16 @@ export default function HrAttendanceView({
                             <div className="text-xs font-bold text-ink num-ltr mt-0.5">
                               {emp.daysPresent ?? 0} / {emp.daysAbsent ?? 0}
                             </div>
+                            {(Number(emp.countedShiftDays ?? emp.daysPresent ?? 0) !==
+                              Number(emp.daysPresent ?? 0) ||
+                              Number(emp.extraShiftsCount || 0) > 0) && (
+                              <div className="text-[10px] text-success font-semibold num-ltr">
+                                {emp.countedShiftDays ?? emp.daysPresent ?? 0} وردية
+                                {Number(emp.extraShiftsCount || 0) > 0
+                                  ? ` · +${emp.extraShiftsCount} إضافي`
+                                  : ''}
+                              </div>
+                            )}
                           </div>
                           <div>
                             <div className="text-[11px] text-ink-muted">بعذر / تأخير</div>

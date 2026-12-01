@@ -46,6 +46,13 @@ function extractCairoHHMM(isoString) {
   return getZonedParts(d, DEFAULT_TIMEZONE).hhmm;
 }
 
+function getSpecialCheckInMode(note) {
+  const s = String(note || '');
+  if (s.includes('[إعادة فتح - شفت جديد]')) return 'reopen_new_shift';
+  if (s.includes('[شفت إضافي]') || s.includes('[شفت ثاني]')) return 'extra_shift';
+  return '';
+}
+
 function clampBreakMinutes(val, fallback = 15) {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return fallback;
@@ -84,8 +91,9 @@ export default function RequestsGateView({
   const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState('');
 
-  // Local map of break_start duration edits keyed by request id
+  // Local map of break_start duration edits and check_in mode toggles keyed by request id
   const [breakDrafts, setBreakDrafts] = useState({});
+  const [modeDrafts, setModeDrafts] = useState({});
 
   // Reject BottomSheet state
   const [rejectTarget, setRejectTarget] = useState(null);
@@ -226,6 +234,12 @@ export default function RequestsGateView({
         return;
       }
       payload = { approved_break_minutes: Math.round(mins) };
+    } else if (req.request_type === 'check_in') {
+      const noteMode = getSpecialCheckInMode(req.employee_note);
+      const effectiveMode = modeDrafts[req.id] || noteMode;
+      if (effectiveMode === 'reopen_new_shift' || effectiveMode === 'extra_shift') {
+        payload = { check_in_mode: effectiveMode };
+      }
     }
 
     setBusyId(req.id);
@@ -402,6 +416,9 @@ export default function RequestsGateView({
               Number.isFinite(parsedDraft) &&
               parsedDraft > 0 &&
               Math.round(parsedDraft) !== originalBreakMins;
+            const noteShiftMode =
+              req.request_type === 'check_in' ? getSpecialCheckInMode(req.employee_note) : '';
+            const selectedShiftMode = modeDrafts[req.id] || noteShiftMode;
             const isBusy = busyId === req.id;
             const anyBusy = Boolean(busyId);
 
@@ -429,10 +446,12 @@ export default function RequestsGateView({
                           {req.employee_name || 'موظف'}
                         </span>
                         <Badge tone={typeMeta.tone}>{typeMeta.label}</Badge>
-                        {req.request_type === 'check_in' &&
-                          String(req.employee_note || '').includes('[شفت ثاني]') && (
-                            <Badge tone="accent">شفت ثاني</Badge>
-                          )}
+                        {noteShiftMode === 'reopen_new_shift' && (
+                          <Badge tone="primary">إعادة فتح · شفت جديد</Badge>
+                        )}
+                        {noteShiftMode === 'extra_shift' && (
+                          <Badge tone="accent">شفت إضافي · أوفر تايم</Badge>
+                        )}
                       </div>
 
                       <div className="text-xs text-ink-muted mt-0.5 flex items-center gap-2 flex-wrap">
@@ -517,6 +536,43 @@ export default function RequestsGateView({
                         />
                         <span className="text-xs font-semibold text-ink-muted">د</span>
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline Accounting Mode Toggle for Post-Checkout Check-In */}
+                {isPending && req.request_type === 'check_in' && Boolean(noteShiftMode) && (
+                  <div className="bg-[#F6FAF7] border border-[#E5ECE7] rounded-[var(--g-radius-md)] p-2.5 flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold text-ink-muted">نوع الاحتساب:</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <button
+                        type="button"
+                        disabled={anyBusy}
+                        onClick={() =>
+                          setModeDrafts((prev) => ({ ...prev, [req.id]: 'reopen_new_shift' }))
+                        }
+                        className={`min-h-[38px] px-3 rounded-[var(--g-radius-btn)] text-xs font-bold border transition-colors cursor-pointer ${
+                          selectedShiftMode === 'reopen_new_shift'
+                            ? 'bg-[#22A05B] text-white border-[#22A05B]'
+                            : 'bg-[#FFFFFF] text-ink border-[#E5ECE7]'
+                        }`}
+                      >
+                        شفت / يوم جديد
+                      </button>
+                      <button
+                        type="button"
+                        disabled={anyBusy}
+                        onClick={() =>
+                          setModeDrafts((prev) => ({ ...prev, [req.id]: 'extra_shift' }))
+                        }
+                        className={`min-h-[38px] px-3 rounded-[var(--g-radius-btn)] text-xs font-bold border transition-colors cursor-pointer ${
+                          selectedShiftMode === 'extra_shift'
+                            ? 'bg-[var(--g-urgent)] text-white border-[var(--g-urgent)]'
+                            : 'bg-[#FFFFFF] text-ink border-[#E5ECE7]'
+                        }`}
+                      >
+                        أوفر تايم إضافي
+                      </button>
                     </div>
                   </div>
                 )}

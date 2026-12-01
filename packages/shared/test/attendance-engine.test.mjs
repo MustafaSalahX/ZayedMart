@@ -570,3 +570,127 @@ test('computeMultiMonthBreakdown iterates all overlapping months across 6 months
   assert.equal(result.months[5].daysPresent, 1);
   assert.equal(result.months[5].totalOvertimeMinutes, 30);
 });
+
+test('computeMonthlyEmployeeSummary distinguishes reopen_new_shift (independent day-shift) vs extra_shift (overtime)', () => {
+  // 1. Same-day normal shift + reopen_new_shift => 1 calendar day present, 2 countedShiftDays, 2 totalShifts
+  const reopenSameDay = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    shifts: [
+      {
+        id: 's1',
+        shift_date_key: '2026-07-01',
+        shift_mode: 'standard',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 720,
+        overtime_minutes: 0,
+      },
+      {
+        id: 's2',
+        shift_date_key: '2026-07-01',
+        shift_mode: 'reopen_new_shift',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 700,
+        overtime_minutes: 15,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-07-01',
+    toDateKey: '2026-07-01',
+    todayDateKey: '2026-07-02',
+  });
+  assert.equal(reopenSameDay.daysPresent, 1);
+  assert.equal(reopenSameDay.countedShiftDays, 2);
+  assert.equal(reopenSameDay.totalShifts, 2);
+  assert.equal(reopenSameDay.reopenNewShiftsCount, 1);
+  assert.equal(reopenSameDay.extraShiftsCount, 0);
+  assert.equal(reopenSameDay.totalOvertimeMinutes, 15);
+
+  // 2. Same-day normal shift + extra_shift (240 net min) => 1 calendar day, 1 countedShiftDay, 2 totalShifts, OT >= 240
+  const extraSameDay = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    shifts: [
+      {
+        id: 's1',
+        shift_date_key: '2026-07-02',
+        shift_mode: 'standard',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 720,
+        overtime_minutes: 0,
+      },
+      {
+        id: 's2',
+        shift_date_key: '2026-07-02',
+        shift_mode: 'extra_shift',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 240,
+        overtime_minutes: 0,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-07-02',
+    toDateKey: '2026-07-02',
+    todayDateKey: '2026-07-03',
+  });
+  assert.equal(extraSameDay.daysPresent, 1);
+  assert.equal(extraSameDay.countedShiftDays, 1);
+  assert.equal(extraSameDay.totalShifts, 2);
+  assert.equal(extraSameDay.extraShiftsCount, 1);
+  assert.ok(extraSameDay.totalOvertimeMinutes >= 240);
+
+  // 3. Night shift on Day 1 + reopen_new_shift on Day 2 => 2 daysPresent, 2 countedShiftDays, 2 totalShifts
+  const nightPlusReopen = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '20:00', shift_end: '08:00', shift_mode: 'night_cross_day' },
+    shifts: [
+      {
+        id: 'n1',
+        shift_date_key: '2026-07-04',
+        shift_mode: 'night_cross_day',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 660,
+      },
+      {
+        id: 'r2',
+        shift_date_key: '2026-07-05',
+        shift_mode: 'reopen_new_shift',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 720,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-07-04',
+    toDateKey: '2026-07-05',
+    todayDateKey: '2026-07-06',
+  });
+  assert.equal(nightPlusReopen.daysPresent, 2);
+  assert.equal(nightPlusReopen.countedShiftDays, 2);
+  assert.equal(nightPlusReopen.totalShifts, 2);
+
+  // 4. Night shift on Day 1 + standalone extra_shift on Day 2 (180 net min) => 2 daysPresent, 0 absent, 1 countedShiftDay, OT >= 180
+  const nightPlusExtra = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '20:00', shift_end: '08:00', shift_mode: 'night_cross_day' },
+    shifts: [
+      {
+        id: 'n1',
+        shift_date_key: '2026-07-04',
+        shift_mode: 'night_cross_day',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 660,
+      },
+      {
+        id: 'e2',
+        shift_date_key: '2026-07-05',
+        shift_mode: 'extra_shift',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 180,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-07-04',
+    toDateKey: '2026-07-05',
+    todayDateKey: '2026-07-06',
+  });
+  assert.equal(nightPlusExtra.daysPresent, 2);
+  assert.equal(nightPlusExtra.daysAbsent, 0);
+  assert.equal(nightPlusExtra.countedShiftDays, 1);
+  assert.ok(nightPlusExtra.totalOvertimeMinutes >= 180);
+});

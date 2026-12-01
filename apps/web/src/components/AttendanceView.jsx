@@ -97,6 +97,12 @@ function getShiftModeBadgeMeta(emp) {
   if (emp.shift_mode === 'night_cross_day' || emp.isCrossDayShift) {
     return { label: 'شفت ليلي', tone: 'accent' };
   }
+  if (emp.shift_mode === 'reopen_new_shift') {
+    return { label: 'شفت جديد', tone: 'primary' };
+  }
+  if (emp.shift_mode === 'extra_shift') {
+    return { label: 'شفت إضافي', tone: 'accent' };
+  }
   if (emp.shift_mode === 'flexible') {
     return { label: 'مرن', tone: 'neutral' };
   }
@@ -736,7 +742,8 @@ export default function AttendanceView({
     actionType,
     customBreakOverride = null,
     allowReopenShift = false,
-    extraShift = false
+    extraShift = false,
+    checkInMode = ''
   ) {
     const targetEmp = resolvedActiveEmployee;
     if (!targetEmp || submitting || !canWrite) return;
@@ -768,6 +775,7 @@ export default function AttendanceView({
           break_reason: actionType === 'break_start' ? breakReason : '',
           allow_reopen_shift: Boolean(allowReopenShift),
           extra_shift: Boolean(extraShift),
+          ...(checkInMode ? { check_in_mode: checkInMode } : {}),
           recorded_by: actorName,
           ...(manualIso ? { timestamp: manualIso } : {}),
           ...(canVerify
@@ -2242,22 +2250,26 @@ export default function AttendanceView({
                         size="lg"
                         fullWidth
                         loading={submitting}
-                        onClick={() => submitAttendance('check_in', null, false, true)}
-                        className={canManageRecords ? '' : 'sm:col-span-2'}
+                        onClick={() =>
+                          submitAttendance('check_in', null, true, false, 'reopen_new_shift')
+                        }
                       >
-                        حضور شفت ثاني (مستقل)
+                        إعادة فتح (شفت/يوم جديد)
                       </Button>
-                      {canManageRecords && (
-                        <Button
-                          variant="secondary"
-                          size="lg"
-                          fullWidth
-                          loading={submitting}
-                          onClick={() => submitAttendance('check_in', null, true, false)}
-                        >
-                          إعادة فتح الشفت
-                        </Button>
-                      )}
+                      <Button
+                        variant="secondary"
+                        size="lg"
+                        fullWidth
+                        loading={submitting}
+                        onClick={() =>
+                          submitAttendance('check_in', null, false, true, 'extra_shift')
+                        }
+                      >
+                        حضور إضافي (أوفر تايم)
+                      </Button>
+                      <div className="sm:col-span-2 text-[11px] text-ink-muted text-center">
+                        الشفت القديم يظل مقفولاً — إعادة الفتح تبدأ وردية جديدة مستقلة، والإضافي يُحسب أوفر تايم.
+                      </div>
                     </>
                   )}
                 </>

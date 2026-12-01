@@ -22,7 +22,18 @@ import {
 
 const BREAK_DURATIONS = [15, 30, 45, 60];
 const BREAK_REASONS = ['غداء', 'صلاة', 'استراحة', 'ظرف طارئ'];
-const EXTRA_SHIFT_REASONS = ['شفت ثاني / مسائي', 'عمل إضافي', 'تغطية زميل', 'عودة للعمل'];
+const REOPEN_SHIFT_REASONS = [
+  'شفت عادي جديد',
+  'بداية يوم عمل جديد',
+  'بعد شفت ليلي',
+  'تبديل مواعيد',
+];
+const EXTRA_SHIFT_REASONS = [
+  'عمل إضافي / أوفر تايم',
+  'شفت ثاني / مسائي',
+  'تغطية زميل',
+  'عودة للعمل',
+];
 
 const REQUEST_TYPE_META = {
   check_in: { label: 'طلب حضور', icon: 'how_to_reg', tone: 'success' },
@@ -36,7 +47,20 @@ const SHIFT_MODE_LABELS = {
   night_cross_day: 'شفت ليلي',
   shift_24h: '24 ساعة',
   flexible: 'مرن',
+  reopen_new_shift: 'شفت جديد',
+  extra_shift: 'شفت إضافي',
 };
+
+function getCheckInBadgeFromNote(note) {
+  const s = String(note || '');
+  if (s.includes('[إعادة فتح - شفت جديد]')) {
+    return { label: 'إعادة فتح · شفت جديد', tone: 'primary' };
+  }
+  if (s.includes('[شفت إضافي]') || s.includes('[شفت ثاني]')) {
+    return { label: 'حضور إضافي', tone: 'accent' };
+  }
+  return null;
+}
 
 function formatCairoHHMM(isoOrDate) {
   if (!isoOrDate) return '—';
@@ -98,7 +122,14 @@ function buildFallbackShiftState({ emp, attendanceLogs = [], maxBreakMinutes = 3
     .filter((l) => l.employee_id === emp.id)
     .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
   const latestLog = empLogs[empLogs.length - 1] || null;
-  const checkInLog = empLogs.find((l) => l.action_type === 'check_in') || null;
+  let checkInLog = null;
+  for (let i = empLogs.length - 1; i >= 0; i -= 1) {
+    if (empLogs[i].action_type === 'check_out') break;
+    if (empLogs[i].action_type === 'check_in') {
+      checkInLog = empLogs[i];
+      break;
+    }
+  }
   const isOpen =
     emp.currentStatus === 'present' ||
     emp.currentStatus === 'on_break' ||
@@ -161,6 +192,8 @@ const RequestTimelineRow = React.memo(function RequestTimelineRow({
   const isApproved = req.status === 'approved';
   const isRejected = req.status === 'rejected';
   const isCancelling = cancellingId === req.id;
+  const checkInModeBadge =
+    req.request_type === 'check_in' ? getCheckInBadgeFromNote(req.employee_note) : null;
 
   return (
     <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -182,6 +215,9 @@ const RequestTimelineRow = React.memo(function RequestTimelineRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-bold text-ink">{meta.label}</span>
+            {checkInModeBadge && (
+              <Badge tone={checkInModeBadge.tone}>{checkInModeBadge.label}</Badge>
+            )}
             <span className="num-ltr text-xs font-semibold text-ink-muted" dir="ltr">
               {submitHHMM}
             </span>
@@ -266,7 +302,9 @@ export default function MyAttendanceView({
   );
   const [selectedBreakReason, setSelectedBreakReason] = useState('غداء');
   const [breakNote, setBreakNote] = useState('');
-  const [selectedExtraReason, setSelectedExtraReason] = useState('شفت ثاني / مسائي');
+  const [postCheckoutMode, setPostCheckoutMode] = useState('reopen_new_shift');
+  const [selectedReopenReason, setSelectedReopenReason] = useState('شفت عادي جديد');
+  const [selectedExtraReason, setSelectedExtraReason] = useState('عمل إضافي / أوفر تايم');
   const [extraShiftNote, setExtraShiftNote] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -420,20 +458,33 @@ export default function MyAttendanceView({
         payload.requested_break_minutes = Number(selectedBreakMinutes) || Number(maxBreakMinutes) || 30;
         payload.break_reason = selectedBreakReason;
         if (breakNote.trim()) payload.employee_note = breakNote.trim();
-      } else if (requestType === 'check_in' && payload.is_extra_shift && !payload.employee_note) {
-        const composed = [selectedExtraReason, extraShiftNote.trim()].filter(Boolean).join(' — ');
+      } else if (
+        requestType === 'check_in' &&
+        (payload.check_in_mode === 'reopen_new_shift' || payload.check_in_mode === 'extra_shift' || payload.is_extra_shift) &&
+        !payload.employee_note
+      ) {
+        const chipReason =
+          payload.check_in_mode === 'reopen_new_shift' ? selectedReopenReason : selectedExtraReason;
+        const composed = [chipReason, extraShiftNote.trim()].filter(Boolean).join(' — ');
         if (composed) payload.employee_note = composed;
       }
       const res = await apiRequest('/api/attendance-requests', 'POST', payload);
       playSuccessChime(requestType === 'check_out' ? 'out' : 'in');
       const label = REQUEST_TYPE_META[requestType]?.label || 'الطلب';
       onToast?.(
-        payload.is_extra_shift
-          ? 'تم إرسال طلب حضور الشفت الثاني للأمن بنجاح'
+        payload.check_in_mode === 'reopen_new_shift'
+          ? 'تم إرسال طلب إعادة فتح (شفت جديد) للأمن بنجاح'
+          : payload.is_extra_shift || payload.check_in_mode === 'extra_shift'
+          ? 'تم إرسال طلب الحضور الإضافي للأمن بنجاح'
           : `تم إرسال ${label} للأمن بنجاح`
       );
       if (requestType === 'break_start') setBreakNote('');
-      if (requestType === 'check_in' && payload.is_extra_shift) setExtraShiftNote('');
+      if (
+        requestType === 'check_in' &&
+        (payload.check_in_mode === 'reopen_new_shift' || payload.check_in_mode === 'extra_shift' || payload.is_extra_shift)
+      ) {
+        setExtraShiftNote('');
+      }
       if (res?.ok) {
         await loadMine({ silent: true });
       }
@@ -719,10 +770,16 @@ export default function MyAttendanceView({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-base font-bold text-ink">
-                        {isPostCheckoutExtraShift ? 'طلب حضور (شفت ثاني / إضافي)' : 'طلب حضور'}
+                        {isPostCheckoutExtraShift
+                          ? postCheckoutMode === 'reopen_new_shift'
+                            ? 'طلب إعادة فتح (شفت / يوم جديد)'
+                            : 'طلب حضور إضافي (أوفر تايم)'
+                          : 'طلب حضور'}
                       </span>
                       {isPostCheckoutExtraShift && (
-                        <Badge tone="accent">بعد الانصراف</Badge>
+                        <Badge tone={postCheckoutMode === 'reopen_new_shift' ? 'primary' : 'accent'}>
+                          بعد الانصراف
+                        </Badge>
                       )}
                     </div>
                     <div className="text-xs text-ink-muted mt-0.5">
@@ -731,7 +788,9 @@ export default function MyAttendanceView({
                         : pendingRequest
                         ? 'يوجد طلب معلق حالياً بانتظار المراجعة'
                         : isPostCheckoutExtraShift
-                        ? 'انصرفت من شفتك السابق — يمكنك إرسال طلب حضور شفت ثاني ليؤكده الأمن فوراً'
+                        ? postCheckoutMode === 'reopen_new_shift'
+                          ? 'الشفت القديم يظل مقفولاً ومأرشفاً — يُفتح شفت جديد كوردية/يوم عمل مستقل بدون تأخير'
+                          : 'الشفت القديم يظل مقفولاً — يُحسب الحضور كساعات إضافية (Overtime) بدون تأخير'
                         : 'سجّل لحظة وصولك ليقوم الأمن بتأكيدها مباشرة'}
                     </div>
                   </div>
@@ -744,36 +803,90 @@ export default function MyAttendanceView({
                   iconFilled
                   loading={submittingType === 'check_in'}
                   disabled={!canTapCheckIn || Boolean(submittingType && submittingType !== 'check_in')}
-                  onClick={() =>
-                    submitSelfRequest(
-                      'check_in',
-                      isPostCheckoutExtraShift
-                        ? {
-                            is_extra_shift: true,
-                            employee_note: [selectedExtraReason, extraShiftNote.trim()]
-                              .filter(Boolean)
-                              .join(' — '),
-                          }
-                        : null
-                    )
-                  }
-                  className="min-h-[48px] sm:min-w-[180px] w-full sm:w-auto shrink-0"
+                  onClick={() => {
+                    if (!isPostCheckoutExtraShift) {
+                      submitSelfRequest('check_in', null);
+                      return;
+                    }
+                    const reasonChip =
+                      postCheckoutMode === 'reopen_new_shift'
+                        ? selectedReopenReason
+                        : selectedExtraReason;
+                    submitSelfRequest('check_in', {
+                      check_in_mode: postCheckoutMode,
+                      is_extra_shift: postCheckoutMode === 'extra_shift',
+                      employee_note: [reasonChip, extraShiftNote.trim()]
+                        .filter(Boolean)
+                        .join(' — '),
+                    });
+                  }}
+                  className="min-h-[48px] sm:min-w-[195px] w-full sm:w-auto shrink-0"
                 >
-                  {isPostCheckoutExtraShift ? 'إرسال طلب شفت ثاني' : 'طلب حضور'}
+                  {isPostCheckoutExtraShift
+                    ? postCheckoutMode === 'reopen_new_shift'
+                      ? 'طلب إعادة فتح (شفت جديد)'
+                      : 'إرسال طلب حضور إضافي'
+                    : 'طلب حضور'}
                 </Button>
               </div>
 
               {isPostCheckoutExtraShift && canTapCheckIn && (
-                <div className="pt-3 border-t border-line space-y-2.5">
-                  <div className="text-[11px] font-medium text-ink-muted">سبب الحضور الإضافي</div>
+                <div className="pt-3 border-t border-line space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPostCheckoutMode('reopen_new_shift')}
+                      className={`min-h-[48px] px-3 py-2 rounded-[var(--g-radius-btn)] border text-start transition-[background-color,color,border-color] duration-150 cursor-pointer ${
+                        postCheckoutMode === 'reopen_new_shift'
+                          ? 'bg-[#E8F7EE] text-[#146C2E] border-[#22A05B]'
+                          : 'bg-surface-2 text-ink-muted border-line hover:text-ink'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">إعادة فتح (شفت / يوم جديد)</div>
+                      <div className="text-[11px] opacity-85 mt-0.5">
+                        يبدأ وردية جديدة مستقلة بدون تأخير
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPostCheckoutMode('extra_shift')}
+                      className={`min-h-[48px] px-3 py-2 rounded-[var(--g-radius-btn)] border text-start transition-[background-color,color,border-color] duration-150 cursor-pointer ${
+                        postCheckoutMode === 'extra_shift'
+                          ? 'bg-[var(--g-urgent-bg)] text-[var(--g-urgent)] border-[var(--g-urgent)]'
+                          : 'bg-surface-2 text-ink-muted border-line hover:text-ink'
+                      }`}
+                    >
+                      <div className="text-xs font-extrabold">حضور إضافي / أوفر تايم</div>
+                      <div className="text-[11px] opacity-85 mt-0.5">
+                        يُحسب ساعات إضافية فقط بدون تأخير
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="text-[11px] font-medium text-ink-muted">
+                    {postCheckoutMode === 'reopen_new_shift'
+                      ? 'سبب إعادة الفتح وبدء شفت جديد'
+                      : 'سبب الحضور الإضافي'}
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {EXTRA_SHIFT_REASONS.map((reason) => {
-                      const active = selectedExtraReason === reason;
+                    {(postCheckoutMode === 'reopen_new_shift'
+                      ? REOPEN_SHIFT_REASONS
+                      : EXTRA_SHIFT_REASONS
+                    ).map((reason) => {
+                      const active =
+                        (postCheckoutMode === 'reopen_new_shift'
+                          ? selectedReopenReason
+                          : selectedExtraReason) === reason;
                       return (
                         <button
                           key={reason}
                           type="button"
-                          onClick={() => setSelectedExtraReason(reason)}
+                          onClick={() =>
+                            postCheckoutMode === 'reopen_new_shift'
+                              ? setSelectedReopenReason(reason)
+                              : setSelectedExtraReason(reason)
+                          }
                           className={`min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold border transition-[background-color,color,border-color] duration-150 cursor-pointer ${
                             active
                               ? 'bg-[#E8F7EE] text-[#146C2E] border-[#22A05B]'
@@ -789,7 +902,11 @@ export default function MyAttendanceView({
                     type="text"
                     value={extraShiftNote}
                     onChange={(e) => setExtraShiftNote(e.target.value)}
-                    placeholder="ملاحظة إضافية للشفت الثاني (اختياري)..."
+                    placeholder={
+                      postCheckoutMode === 'reopen_new_shift'
+                        ? 'ملاحظة لسبب إعادة الفتح / الشفت الجديد (اختياري)...'
+                        : 'ملاحظة إضافية للحضور الإضافي (اختياري)...'
+                    }
                     className="g-input w-full text-sm min-h-[44px]"
                     maxLength={200}
                   />

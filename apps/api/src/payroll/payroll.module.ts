@@ -280,14 +280,18 @@ export class PayrollService {
       let dailyEquivalent = 0;
       let hourlyEquivalent = 0;
 
+      const extraDayShifts = Math.max(0, summary.countedShiftDays - summary.daysPresent);
+      let extraDayShiftsPay = 0;
+
       if (baseSalaryCfg > 0) {
-        basePay = round2(baseSalaryCfg);
         dailyEquivalent = round2(dailyRateCfg > 0 ? dailyRateCfg : baseSalaryCfg / 30);
+        extraDayShiftsPay = round2(extraDayShifts * dailyEquivalent);
+        basePay = round2(baseSalaryCfg + extraDayShiftsPay);
         hourlyEquivalent = round2(
           hourlyRateCfg > 0 ? hourlyRateCfg : dailyEquivalent / scheduledDailyHours
         );
       } else if (dailyRateCfg > 0) {
-        basePay = round2(dailyRateCfg * summary.daysPresent);
+        basePay = round2(dailyRateCfg * summary.countedShiftDays);
         dailyEquivalent = round2(dailyRateCfg);
         hourlyEquivalent = round2(
           hourlyRateCfg > 0 ? hourlyRateCfg : dailyRateCfg / scheduledDailyHours
@@ -359,6 +363,12 @@ export class PayrollService {
         daily_rate: dailyRateCfg,
         hourly_rate: hourlyRateCfg,
         daysPresent: summary.daysPresent,
+        countedShiftDays: summary.countedShiftDays,
+        totalShifts: summary.totalShifts,
+        reopenNewShiftsCount: summary.reopenNewShiftsCount,
+        extraShiftsCount: summary.extraShiftsCount,
+        extraDayShifts,
+        extraDayShiftsPay,
         daysAbsent: summary.daysAbsent,
         daysScheduledOff: summary.daysScheduledOff,
         daysWorkedOnOff: summary.daysWorkedOnOff,

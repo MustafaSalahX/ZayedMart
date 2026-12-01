@@ -2,7 +2,13 @@ export const DEFAULT_TIMEZONE = 'Africa/Cairo';
 
 export type WeekdayCode = 'sat' | 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri';
 
-export type ShiftMode = 'standard' | 'night_cross_day' | 'shift_24h' | 'flexible';
+export type ShiftMode =
+  | 'standard'
+  | 'night_cross_day'
+  | 'shift_24h'
+  | 'flexible'
+  | 'reopen_new_shift'
+  | 'extra_shift';
 
 export type PunctualityStatus = 'early' | 'on_time' | 'late' | 'auto_closed';
 
@@ -129,6 +135,8 @@ export interface AttendanceShiftRecord {
   id?: string;
   shift_date_key?: string;
   shiftDateKey?: string;
+  shift_mode?: ShiftMode | string | null;
+  shiftMode?: ShiftMode | string | null;
   status?: string;
   punctuality_status?: PunctualityStatus | string;
   punctualityStatus?: PunctualityStatus | string;
@@ -175,6 +183,9 @@ export interface MonthlyCalendarEntry {
   status: CalendarDayStatus;
   punctualityStatus: PunctualityStatus | null;
   shiftCount: number;
+  countedShiftDays: number;
+  reopenNewShiftCount: number;
+  extraShiftCount: number;
   netWorkedMinutes: number;
   scheduledDurationMinutes: number;
   overtimeMinutes: number;
@@ -210,6 +221,10 @@ export interface MonthlyEmployeeSummary {
   todayDateKey: string;
   days: MonthlyCalendarEntry[];
   daysPresent: number;
+  totalShifts: number;
+  countedShiftDays: number;
+  reopenNewShiftsCount: number;
+  extraShiftsCount: number;
   daysOnTime: number;
   daysEarly: number;
   daysLate: number;
@@ -235,6 +250,10 @@ export interface MultiMonthBreakdownEntry {
   monthKey: string;
   labelAr: string;
   daysPresent: number;
+  totalShifts: number;
+  countedShiftDays: number;
+  reopenNewShiftsCount: number;
+  extraShiftsCount: number;
   daysAbsent: number;
   daysExcusedAbsence: number;
   daysLate: number;
@@ -932,6 +951,10 @@ export function computeMonthlyEmployeeSummary(
 
   const days: MonthlyCalendarEntry[] = [];
   let daysPresent = 0;
+  let totalShifts = 0;
+  let countedShiftDays = 0;
+  let reopenNewShiftsCount = 0;
+  let extraShiftsCount = 0;
   let daysOnTime = 0;
   let daysEarly = 0;
   let daysLate = 0;
@@ -973,6 +996,7 @@ export function computeMonthlyEmployeeSummary(
     const dayShifts = shiftsByDate.get(cursor) || [];
     if (dayShifts.length > 0) {
       daysPresent += 1;
+      totalShifts += dayShifts.length;
       if (isScheduledOff) {
         daysWorkedOnOff += 1;
       }
@@ -984,6 +1008,9 @@ export function computeMonthlyEmployeeSummary(
       let dayEarlyArr = 0;
       let dayEarlyLeave = 0;
       let dayBreak = 0;
+      let dayCountedShifts = 0;
+      let dayReopenNewShifts = 0;
+      let dayExtraShifts = 0;
       let dayAutoClosed = false;
       let dayNeedsReview = false;
       let firstCheckIn: string | null = null;
@@ -992,11 +1019,16 @@ export function computeMonthlyEmployeeSummary(
       let hasExplicitEarly = false;
 
       for (const sh of dayShifts) {
+        const shMode = String(sh.shift_mode ?? sh.shiftMode ?? '').trim();
+        const isExtraShift = shMode === 'extra_shift';
+        const isReopenNewShift = shMode === 'reopen_new_shift';
         const shNet = Number(sh.net_worked_minutes ?? sh.netWorkedMinutes ?? 0) || 0;
-        const shSched =
-          Number(sh.scheduled_duration_minutes ?? sh.scheduledDurationMinutes ?? 0) ||
-          cfg.durationMinutes;
-        const shOt = Number(sh.overtime_minutes ?? sh.overtimeMinutes ?? 0) || 0;
+        const shSched = isExtraShift
+          ? 0
+          : Number(sh.scheduled_duration_minutes ?? sh.scheduledDurationMinutes ?? 0) ||
+            cfg.durationMinutes;
+        const rawOt = Number(sh.overtime_minutes ?? sh.overtimeMinutes ?? 0) || 0;
+        const shOt = isExtraShift ? Math.max(rawOt, shNet) : rawOt;
         const shLate = Number(sh.late_minutes ?? sh.lateMinutes ?? 0) || 0;
         const shEarlyArr = Number(sh.early_arrival_minutes ?? sh.earlyArrivalMinutes ?? 0) || 0;
         const shEarlyLeave = Number(sh.early_leave_minutes ?? sh.earlyLeaveMinutes ?? 0) || 0;
@@ -1004,6 +1036,13 @@ export function computeMonthlyEmployeeSummary(
         const pStatus = String(sh.punctuality_status ?? sh.punctualityStatus ?? '');
         const shAuto = Boolean(sh.auto_closed ?? sh.autoClosed) || pStatus === 'auto_closed';
         const shReview = Boolean(sh.needs_hr_review ?? sh.needsHrReview);
+
+        if (isExtraShift) {
+          dayExtraShifts += 1;
+        } else {
+          dayCountedShifts += 1;
+          if (isReopenNewShift) dayReopenNewShifts += 1;
+        }
 
         dayNet += shNet;
         dayScheduled += shSched;
@@ -1023,6 +1062,9 @@ export function computeMonthlyEmployeeSummary(
         if (cOut && (!lastCheckOut || cOut > lastCheckOut)) lastCheckOut = cOut;
       }
 
+      countedShiftDays += dayCountedShifts;
+      reopenNewShiftsCount += dayReopenNewShifts;
+      extraShiftsCount += dayExtraShifts;
       totalNetMinutes += dayNet;
       totalScheduledMinutes += dayScheduled;
       totalOvertimeMinutes += dayOvertime;
@@ -1055,6 +1097,9 @@ export function computeMonthlyEmployeeSummary(
         status,
         punctualityStatus,
         shiftCount: dayShifts.length,
+        countedShiftDays: dayCountedShifts,
+        reopenNewShiftCount: dayReopenNewShifts,
+        extraShiftCount: dayExtraShifts,
         netWorkedMinutes: dayNet,
         scheduledDurationMinutes: dayScheduled,
         overtimeMinutes: dayOvertime,
@@ -1100,6 +1145,9 @@ export function computeMonthlyEmployeeSummary(
         status,
         punctualityStatus: null,
         shiftCount: 0,
+        countedShiftDays: 0,
+        reopenNewShiftCount: 0,
+        extraShiftCount: 0,
         netWorkedMinutes: 0,
         scheduledDurationMinutes: isScheduledOff ? 0 : cfg.durationMinutes,
         overtimeMinutes: 0,
@@ -1127,8 +1175,9 @@ export function computeMonthlyEmployeeSummary(
   }
 
   const reasons: string[] = [];
-  if (daysPresent < bonusPerfectDays) {
-    reasons.push(`أيام الحضور (${daysPresent}) أقل من المطلوب (${bonusPerfectDays} يوم)`);
+  const effectivePresentForBonus = Math.max(daysPresent, countedShiftDays);
+  if (effectivePresentForBonus < bonusPerfectDays) {
+    reasons.push(`أيام الحضور (${effectivePresentForBonus}) أقل من المطلوب (${bonusPerfectDays} يوم)`);
   }
   if (totalLateMinutes > bonusMaxLate) {
     reasons.push(`إجمالي التأخير (${totalLateMinutes} د) تجاوز الحد (${bonusMaxLate} د)`);
@@ -1151,6 +1200,10 @@ export function computeMonthlyEmployeeSummary(
     todayDateKey,
     days,
     daysPresent,
+    totalShifts,
+    countedShiftDays,
+    reopenNewShiftsCount,
+    extraShiftsCount,
     daysOnTime,
     daysEarly,
     daysLate,
@@ -1217,6 +1270,10 @@ export function computeMultiMonthBreakdown(
       monthKey,
       labelAr: `${ARABIC_MONTH_NAMES[month - 1] || monthKey} ${year}`,
       daysPresent: summary.daysPresent,
+      totalShifts: summary.totalShifts,
+      countedShiftDays: summary.countedShiftDays,
+      reopenNewShiftsCount: summary.reopenNewShiftsCount,
+      extraShiftsCount: summary.extraShiftsCount,
       daysAbsent: summary.daysAbsent,
       daysExcusedAbsence: summary.daysExcusedAbsence,
       daysLate: summary.daysLate,

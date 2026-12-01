@@ -2918,6 +2918,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     break_reason = '',
     allow_reopen_shift = false,
     extra_shift = false,
+    check_in_mode,
     source = 'direct',
     request_id = '',
     auto_closed = 0,
@@ -2940,6 +2941,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     break_reason?: string;
     allow_reopen_shift?: boolean;
     extra_shift?: boolean;
+    check_in_mode?: 'normal' | 'reopen_new_shift' | 'extra_shift';
     source?: string;
     request_id?: string;
     auto_closed?: boolean | number;
@@ -2962,6 +2964,19 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const dateKey = getLocalDateKey(eventDate, DEFAULT_TIMEZONE);
     const openShift = await this.findOpenShiftForEmployee(emp.id, eventDate);
     const policy = await this.getAttendancePolicy(branchId);
+
+    const resolvedCheckInMode: 'normal' | 'reopen_new_shift' | 'extra_shift' =
+      action_type !== 'check_in'
+        ? 'normal'
+        : check_in_mode === 'reopen_new_shift' || check_in_mode === 'extra_shift'
+        ? check_in_mode
+        : extra_shift
+        ? 'extra_shift'
+        : allow_reopen_shift
+        ? 'reopen_new_shift'
+        : 'normal';
+    const isSpecialNewShiftCheckIn =
+      resolvedCheckInMode === 'reopen_new_shift' || resolvedCheckInMode === 'extra_shift';
 
     // Strict Attendance State Machine Validation (when not replaying a historical offline timestamp)
     if (!timestamp) {
@@ -2997,7 +3012,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException('الموظف منصرف بالفعل أو لم يسجل حضور في هذه الوردية');
         }
         if (action_type === 'check_in' && openShift.latestLog?.action_type === 'check_out') {
-          if (!allow_reopen_shift && !extra_shift) {
+          if (!isSpecialNewShiftCheckIn && !allow_reopen_shift && !extra_shift) {
             const lastShiftKey =
               openShift.latestLog.shift_date_key || openShift.latestLog.date_key || dateKey;
             const lastCheckIn = await this.queryOne<any>(
@@ -3024,33 +3039,30 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const isExtraShiftCheckIn = action_type === 'check_in' && Boolean(extra_shift);
     let schedWindow = resolveScheduledShiftWindow(emp, eventDate, DEFAULT_TIMEZONE);
-    if (isExtraShiftCheckIn) {
+    if (isSpecialNewShiftCheckIn) {
       const durMins = Math.max(60, Number(schedWindow.scheduledDurationMinutes || 480));
-      const endIso = new Date(eventDate.getTime() + durMins * 60000).toISOString();
+      const endDate = new Date(eventDate.getTime() + durMins * 60000);
       schedWindow = {
         ...schedWindow,
         shiftDateKey: dateKey,
-        shiftMode: 'flexible',
+        shiftMode: resolvedCheckInMode,
         scheduledStartIso: isoTime,
-        scheduledEndIso: endIso,
+        scheduledEndIso: endDate.toISOString(),
         scheduledStartUtc: eventDate,
-        scheduledEndUtc: new Date(eventDate.getTime() + durMins * 60000),
+        scheduledEndUtc: endDate,
       };
     }
     const shiftDateKey =
       action_type === 'check_in'
-        ? allow_reopen_shift && openShift.latestLog?.shift_date_key
-          ? openShift.latestLog.shift_date_key
-          : isExtraShiftCheckIn
+        ? isSpecialNewShiftCheckIn
           ? dateKey
           : schedWindow.shiftDateKey
         : openShift.isOpen
         ? openShift.shiftDateKey
         : schedWindow.shiftDateKey;
 
-    const checkInMetrics = isExtraShiftCheckIn
+    const checkInMetrics = isSpecialNewShiftCheckIn
       ? {
           lateMinutes: 0,
           earlyArrivalMinutes: 0,
@@ -3070,7 +3082,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         });
 
     let lateMinutes = 0;
-    if (action_type === 'check_in' && !isExtraShiftCheckIn) {
+    if (action_type === 'check_in' && !isSpecialNewShiftCheckIn) {
       const existingCheckIn = await this.queryOne(
         "SELECT id FROM attendance_logs WHERE employee_id = ? AND (date_key = ? OR shift_date_key = ?) AND action_type = 'check_in'",
         [emp.id, dateKey, shiftDateKey]
@@ -3094,12 +3106,23 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       action_type === 'break_end' ||
       (action_type === 'check_out' && openShift.latestLog?.action_type === 'break_start')
     ) {
-      const lastBreakStart = await this.queryOne<any>(
-        `SELECT * FROM attendance_logs
-         WHERE employee_id = ? AND (shift_date_key = ? OR date_key = ?) AND action_type = 'break_start'
-         ORDER BY timestamp DESC LIMIT 1`,
-        [emp.id, shiftDateKey, dateKey]
-      );
+      let lastBreakStart: any = null;
+      if (openShift.shiftId && this.schemaCaps.attendanceLogsV5) {
+        lastBreakStart = await this.queryOne<any>(
+          `SELECT * FROM attendance_logs
+           WHERE employee_id = ? AND shift_id = ? AND action_type = 'break_start'
+           ORDER BY timestamp DESC LIMIT 1`,
+          [emp.id, openShift.shiftId]
+        );
+      }
+      if (!lastBreakStart) {
+        lastBreakStart = await this.queryOne<any>(
+          `SELECT * FROM attendance_logs
+           WHERE employee_id = ? AND (shift_date_key = ? OR date_key = ?) AND action_type = 'break_start'
+           ORDER BY timestamp DESC LIMIT 1`,
+          [emp.id, shiftDateKey, dateKey]
+        );
+      }
 
       if (lastBreakStart) {
         finalBreakDuration = Math.max(
@@ -3141,19 +3164,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     const finalCctvNote = isAutoConfirmed ? String(cctv_note || '').trim().slice(0, 300) : '';
 
     // Resolve or allocate shiftId before inserting attendance_logs
+    // Every check_in always creates a brand-new shift row; closed previous shifts stay immutable.
     let shiftId = '';
     let existingShiftRow: any = null;
     try {
       if (action_type === 'check_in') {
-        if (allow_reopen_shift && !extra_shift) {
-          existingShiftRow = await this.queryOne<any>(
-            `SELECT * FROM attendance_shifts
-             WHERE employee_id = ? AND shift_date_key = ?
-             ORDER BY created_at DESC LIMIT 1`,
-            [emp.id, shiftDateKey]
-          );
-        }
-        shiftId = existingShiftRow?.id || crypto.randomUUID();
+        existingShiftRow = null;
+        shiftId = crypto.randomUUID();
       } else {
         if (openShift.shiftId) {
           existingShiftRow = await this.queryOne<any>(
@@ -3372,6 +3389,27 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         });
 
         const finalStatus = cleanAutoClosed ? 'auto_closed' : 'closed';
+        const existingMode = String(existingShiftRow?.shift_mode || '').trim();
+        let finalLate = existingShiftRow ? existingShiftRow.late_minutes ?? outMetrics.lateMinutes : outMetrics.lateMinutes;
+        let finalEarlyArr = existingShiftRow
+          ? existingShiftRow.early_arrival_minutes ?? outMetrics.earlyArrivalMinutes
+          : outMetrics.earlyArrivalMinutes;
+        let finalEarlyLeave = outMetrics.earlyLeaveMinutes;
+        let finalOvertime = outMetrics.overtimeMinutes;
+        let finalPunctuality = outMetrics.punctualityStatus;
+
+        if (existingMode === 'extra_shift') {
+          finalLate = 0;
+          finalEarlyArr = 0;
+          finalEarlyLeave = 0;
+          finalOvertime = cleanAutoClosed ? 0 : outMetrics.netWorkedMinutes;
+          finalPunctuality = cleanAutoClosed ? 'auto_closed' : 'on_time';
+        } else if (existingMode === 'reopen_new_shift') {
+          finalLate = 0;
+          finalEarlyArr = 0;
+          finalPunctuality = cleanAutoClosed ? 'auto_closed' : 'on_time';
+        }
+
         if (existingShiftRow) {
           await this.execute(
             `UPDATE attendance_shifts
@@ -3392,11 +3430,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
               isoTime,
               attLogId,
               finalStatus,
-              outMetrics.punctualityStatus,
-              existingShiftRow.late_minutes ?? outMetrics.lateMinutes,
-              existingShiftRow.early_arrival_minutes ?? outMetrics.earlyArrivalMinutes,
-              outMetrics.earlyLeaveMinutes,
-              outMetrics.overtimeMinutes,
+              finalPunctuality,
+              finalLate,
+              finalEarlyArr,
+              finalEarlyLeave,
+              finalOvertime,
               updatedBreakMinutes,
               outMetrics.netWorkedMinutes,
               cleanAutoClosed,
@@ -3428,11 +3466,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
               actualInForOut,
               isoTime,
               finalStatus,
-              outMetrics.punctualityStatus,
-              outMetrics.lateMinutes,
-              outMetrics.earlyArrivalMinutes,
-              outMetrics.earlyLeaveMinutes,
-              outMetrics.overtimeMinutes,
+              finalPunctuality,
+              finalLate,
+              finalEarlyArr,
+              finalEarlyLeave,
+              finalOvertime,
               updatedBreakMinutes,
               outMetrics.netWorkedMinutes,
               cleanAutoClosed,

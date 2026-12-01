@@ -80,6 +80,7 @@ export class AttendanceController {
         break_reason = '',
         allow_reopen_shift = false,
         extra_shift = false,
+        check_in_mode,
         confirm_by_cctv,
         cctv_observed_time = '',
         cctv_note = '',
@@ -107,14 +108,27 @@ export class AttendanceController {
         confirm_by_cctv !== 0;
       const canReopen = Boolean(allow_reopen_shift) && (auth.has('records:manage') || isFullWrite);
       const canExtraShift = Boolean(extra_shift) && isFullWrite;
+      const rawMode = String(check_in_mode || '').trim();
+      const resolvedCheckInMode: 'normal' | 'reopen_new_shift' | 'extra_shift' =
+        action_type !== 'check_in' || !isFullWrite
+          ? 'normal'
+          : rawMode === 'reopen_new_shift' || canReopen
+          ? 'reopen_new_shift'
+          : rawMode === 'extra_shift' || canExtraShift
+          ? 'extra_shift'
+          : 'normal';
+      const defaultModeNote =
+        resolvedCheckInMode === 'reopen_new_shift'
+          ? '[إعادة فتح - شفت جديد] بدء شفت جديد مستقل'
+          : resolvedCheckInMode === 'extra_shift'
+          ? '[شفت إضافي] حضور إضافي (أوفر تايم)'
+          : '';
 
       const created = await this.db.insertAttendanceLog({
         id: clientId,
         emp,
         action_type,
-        note: isFullWrite
-          ? String(note || (canReopen ? 'إعادة فتح حضور الشفت استثنائياً' : '')).slice(0, 300)
-          : '',
+        note: isFullWrite ? String(note || defaultModeNote).slice(0, 300) : '',
         proof_url: isFullWrite ? proof_url : '',
         recorded_by: auth.actorLabel,
         autoVerified,
@@ -125,8 +139,9 @@ export class AttendanceController {
         timestamp: isFullWrite ? timestamp : undefined,
         allowed_break_minutes: isFullWrite ? allowed_break_minutes : 0,
         break_reason: isFullWrite ? break_reason : '',
-        allow_reopen_shift: canReopen,
-        extra_shift: canExtraShift,
+        allow_reopen_shift: resolvedCheckInMode === 'reopen_new_shift' || canReopen,
+        extra_shift: resolvedCheckInMode === 'extra_shift' || canExtraShift,
+        check_in_mode: resolvedCheckInMode,
         source: auth.user.role === 'kiosk' ? 'kiosk' : 'direct',
         actorUser: auth.user,
         ip: getClientIp(req),
@@ -163,6 +178,7 @@ export class AttendanceController {
         break_reason = '',
         allow_reopen_shift = false,
         extra_shift = false,
+        check_in_mode,
         confirm_by_cctv,
         cctv_observed_time = '',
         cctv_note = '',
@@ -237,6 +253,16 @@ export class AttendanceController {
 
       const canReopen =
         Boolean(allow_reopen_shift) && (auth.has('records:manage') || auth.has('attendance:write'));
+      const isFullWrite = auth.has('attendance:write');
+      const rawQuickMode = String(check_in_mode || '').trim();
+      const quickMode: 'normal' | 'reopen_new_shift' | 'extra_shift' =
+        actionType !== 'check_in' || !isFullWrite
+          ? 'normal'
+          : rawQuickMode === 'reopen_new_shift' || canReopen
+          ? 'reopen_new_shift'
+          : rawQuickMode === 'extra_shift' || Boolean(extra_shift)
+          ? 'extra_shift'
+          : 'normal';
       const canVerify = auth.has('attendance:verify');
       const autoVerified =
         canVerify &&
@@ -256,7 +282,9 @@ export class AttendanceController {
         cctv_note: autoVerified ? String(cctv_note || '').trim().slice(0, 300) : '',
         allowed_break_minutes,
         break_reason,
-        allow_reopen_shift: canReopen,
+        allow_reopen_shift: quickMode === 'reopen_new_shift' || canReopen,
+        extra_shift: quickMode === 'extra_shift' || (Boolean(extra_shift) && isFullWrite),
+        check_in_mode: quickMode,
         source: auth.user.role === 'kiosk' ? 'kiosk' : 'qr',
         actorUser: auth.user,
         ip: getClientIp(req),
@@ -737,19 +765,34 @@ export class AttendanceController {
       const requestId = crypto.randomUUID();
       const autoVerified = auth.has('attendance:verify');
 
-      let extraShiftFlag = Boolean(body?.extra_shift);
-      if (actionType === 'check_in' && !extraShiftFlag) {
-        const openCheck = await this.db.findOpenShiftForEmployee(emp.id, effectiveDate);
-        if (!openCheck.isOpen && openCheck.latestLog?.action_type === 'check_out') {
-          extraShiftFlag = true;
+      const rawGrantMode = String(body?.check_in_mode || '').trim();
+      let grantCheckInMode: 'normal' | 'reopen_new_shift' | 'extra_shift' = 'normal';
+      if (actionType === 'check_in') {
+        if (rawGrantMode === 'reopen_new_shift' || Boolean(body?.allow_reopen_shift)) {
+          grantCheckInMode = 'reopen_new_shift';
+        } else if (rawGrantMode === 'extra_shift' || Boolean(body?.extra_shift)) {
+          grantCheckInMode = 'extra_shift';
+        } else {
+          const openCheck = await this.db.findOpenShiftForEmployee(emp.id, effectiveDate);
+          if (!openCheck.isOpen && openCheck.latestLog?.action_type === 'check_out') {
+            grantCheckInMode = 'reopen_new_shift';
+          }
         }
       }
+      const extraShiftFlag = grantCheckInMode === 'extra_shift';
+      const reopenShiftFlag = grantCheckInMode === 'reopen_new_shift';
 
       const createdLog = await this.db.insertAttendanceLog({
         emp,
         action_type: actionType,
         timestamp: effectiveIso,
-        note: note || (extraShiftFlag ? 'حضور شفت ثاني (إذن مباشر)' : 'إذن إداري مباشر'),
+        note:
+          note ||
+          (reopenShiftFlag
+            ? '[إعادة فتح - شفت جديد] إذن مباشر لشفت جديد'
+            : extraShiftFlag
+            ? '[شفت إضافي] حضور إضافي (إذن مباشر)'
+            : 'إذن إداري مباشر'),
         recorded_by: `${auth.actorLabel} (إذن مباشر)`,
         autoVerified,
         verified_by: autoVerified ? auth.actorLabel : '',
@@ -757,7 +800,9 @@ export class AttendanceController {
         cctv_note: note,
         allowed_break_minutes: allowedBreakMinutes,
         break_reason: breakReason,
+        allow_reopen_shift: reopenShiftFlag,
         extra_shift: extraShiftFlag,
+        check_in_mode: grantCheckInMode,
         source: 'direct_permission',
         request_id: requestId,
         actorUser: auth.user,

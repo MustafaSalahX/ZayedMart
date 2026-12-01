@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/attendance/attendance.module.ts": {
-    "mtime": 1796144544.6868212,
-    "seen": 1796144895.667693,
-    "ast_hash": "6ea7f454134beba89d066969db44ef0b",
+    "mtime": 1796146341.5048387,
+    "seen": 1796146968.8354626,
+    "ast_hash": "ffc5eb7e70681bc2247245c67b6d797f",
     "semantic_hash": ""
   },
   "apps/api/src/auth/auth.module.ts": {
@@ -162,9 +162,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/database/database.service.ts": {
-    "mtime": 1796144523.7915692,
-    "seen": 1796144895.6707766,
-    "ast_hash": "4eb2a5ade7482a9301388d8b401333cb",
+    "mtime": 1796146269.1259093,
+    "seen": 1796146968.838658,
+    "ast_hash": "f5fbe843b5f307606c64b884e0ae05da",
     "semantic_hash": ""
   },
   "apps/api/src/database/storage.service.ts": {
@@ -252,9 +252,9 @@
     "semantic_hash": ""
   },
   "apps/web/android/app/build.gradle": {
-    "mtime": 1796124498.259199,
-    "seen": 1796124716.6552982,
-    "ast_hash": "5e6aae49bd64541b87ab928448ed90d1",
+    "mtime": 1796146935.5567563,
+    "seen": 1796146968.8439524,
+    "ast_hash": "377d9137838b199697d89f3743d24866",
     "semantic_hash": ""
   },
   "apps/web/android/app/capacitor.build.gradle": {
@@ -372,9 +372,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/AttendanceView.jsx": {
-    "mtime": 1796144594.397215,
-    "seen": 1796144895.6831386,
-    "ast_hash": "c6743d94b6a5e67ee04e67348fa1eedb",
+    "mtime": 1796146478.219673,
+    "seen": 1796146968.849562,
+    "ast_hash": "eb5b02f6f205f1cccb1d9b3faf77ff2b",
     "semantic_hash": ""
   },
   "apps/web/src/components/AuthLoginScreen.jsx": {
@@ -1464,9 +1464,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/attendance/attendance-requests.controller.ts": {
-    "mtime": 1796144579.5815485,
-    "seen": 1796144895.667684,
-    "ast_hash": "7558203d9fa68f9428aed218e3bb66da",
+    "mtime": 1796146308.8519995,
+    "seen": 1796146968.8354473,
+    "ast_hash": "cead86f3489b2683954736eec0ad1ffc",
     "semantic_hash": ""
   },
   "apps/api/src/database/schema-v5.ts": {
@@ -1476,9 +1476,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/hr/hr.module.ts": {
-    "mtime": 1796118243.7626805,
-    "seen": 1796119901.9973829,
-    "ast_hash": "350e01bb863a64b27ae8852361cf8412",
+    "mtime": 1796146343.3824856,
+    "seen": 1796146968.8397484,
+    "ast_hash": "3476fb9a8d47340c3908207f915a68f9",
     "semantic_hash": ""
   },
   "apps/api/src/odoo/odoo.module.ts": {
@@ -1488,9 +1488,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/payroll/payroll.module.ts": {
-    "mtime": 1795943791.6243463,
-    "seen": 1795973100.5898829,
-    "ast_hash": "9620fb6611f9f41397078c4a180c9f7c",
+    "mtime": 1796146349.510753,
+    "seen": 1796146968.8406403,
+    "ast_hash": "8ac1a4a6ed9063a364a4c207ef0097c8",
     "semantic_hash": ""
   },
   "apps/api/src/profile/profile.module.ts": {
@@ -1506,21 +1506,21 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/AccountantPayrollView.jsx": {
-    "mtime": 1795946022.083147,
-    "seen": 1795973100.599156,
-    "ast_hash": "99bc20620ca9f74a4200d3048faf71e3",
+    "mtime": 1796146510.6836438,
+    "seen": 1796146968.8483636,
+    "ast_hash": "2cee617ab6bfc854e11c9716d2196571",
     "semantic_hash": ""
   },
   "apps/web/src/components/HrAttendanceView.jsx": {
-    "mtime": 1796123752.8450842,
-    "seen": 1796124303.7615721,
-    "ast_hash": "ce0778a25f81c6c9ef3b63d48e6fc777",
+    "mtime": 1796146506.3065648,
+    "seen": 1796146968.8508565,
+    "ast_hash": "4cdb1cb49e9f33a9c8bc158964680f6c",
     "semantic_hash": ""
   },
   "apps/web/src/components/MyAttendanceView.jsx": {
-    "mtime": 1796144649.839555,
-    "seen": 1796144895.6851187,
-    "ast_hash": "422f0b7bcacfb93bf6f0653b7df34f56",
+    "mtime": 1796146427.3102741,
+    "seen": 1796146968.8511384,
+    "ast_hash": "fd89f5a07582e8964431b5d07065ec54",
     "semantic_hash": ""
   },
   "apps/web/src/components/MyProfileView.jsx": {
@@ -1536,9 +1536,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/SecurityRequestsQueue.jsx": {
-    "mtime": 1796144585.7162905,
-    "seen": 1796144895.6872118,
-    "ast_hash": "caef168552dea9aaaac76e9ca9c6ed9f",
+    "mtime": 1796146469.5721886,
+    "seen": 1796146968.8533676,
+    "ast_hash": "ec59bebd78cb2a6b6a674fe57d79a909",
     "semantic_hash": ""
   },
   "apps/web/src/components/WhiteLabelSettingsCard.jsx": {
@@ -1554,15 +1554,15 @@
     "semantic_hash": ""
   },
   "packages/shared/src/attendance-engine.ts": {
-    "mtime": 1796117429.0651212,
-    "seen": 1796119902.0629702,
-    "ast_hash": "ef8b66646419962169bbeaea5b129478",
+    "mtime": 1796146172.9335198,
+    "seen": 1796146968.8769488,
+    "ast_hash": "cf7e9c9afc5163bff036444fa88bd914",
     "semantic_hash": ""
   },
   "packages/shared/test/attendance-engine.test.mjs": {
-    "mtime": 1796117429.0677073,
-    "seen": 1796119902.0637777,
-    "ast_hash": "d028c31bc69a08d9f78889f6c084da6c",
+    "mtime": 1796146185.784878,
+    "seen": 1796146968.8776731,
+    "ast_hash": "23019816ed37fe34426bc9bd1acd575e",
     "semantic_hash": ""
   },
   "docs/master-plan/00-MASTER-INDEX.md": {
@@ -1632,9 +1632,9 @@
     "semantic_hash": ""
   },
   "apps/api/test/v6-enterprise.test.mjs": {
-    "mtime": 1796144677.4764664,
-    "seen": 1796144895.677141,
-    "ast_hash": "dc8b25aafde5b6cae231bfb5bda8b22c",
+    "mtime": 1796146870.7541783,
+    "seen": 1796146968.8437438,
+    "ast_hash": "4cce8288350f64a07dab37b33cd32acf",
     "semantic_hash": ""
   },
   "apps/web/src/components/ChefKitchenView.jsx": {
@@ -1650,9 +1650,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/components/RequestsGateView.jsx": {
-    "mtime": 1796144582.1907043,
-    "seen": 1796144895.6868215,
-    "ast_hash": "dbd35f95e4593c8e74bd5068619a3286",
+    "mtime": 1796146454.7647932,
+    "seen": 1796146968.8529503,
+    "ast_hash": "0259ade0a162f74a7239020c4234abbe",
     "semantic_hash": ""
   },
   "docs/master-plan-v6/00-overview.md": {

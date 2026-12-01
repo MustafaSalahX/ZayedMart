@@ -1140,7 +1140,10 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
       csToken
     );
     assert.equal(extraReq.status, 201, `Extra shift request failed: ${JSON.stringify(extraReq.json)}`);
-    assert.ok(String(extraReq.json.request.employee_note || '').includes('[شفت ثاني]'));
+    assert.ok(
+      String(extraReq.json.request.employee_note || '').includes('[شفت إضافي]') ||
+        String(extraReq.json.request.employee_note || '').includes('[شفت ثاني]')
+    );
     const extraReqId = extraReq.json.request.id;
 
     // 5) Authority approves the 2nd-shift request (adjusting evening time to 19:00 Cairo)
@@ -1197,5 +1200,219 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
       hrToken
     );
     assert.equal(approveBreak2.status, 200);
+  });
+
+  it('12. supports reopen_new_shift (independent day-shift, old shift immutable, daily payroll x2) vs extra_shift (overtime) end-to-end', async () => {
+    const todayKey = getCairoDateKey();
+    const monthKey = todayKey.slice(0, 7);
+
+    // Create a fresh cashier employee (code 915) and assign daily_rate = 250
+    const createEmpRes = await api(
+      '/api/employees',
+      'POST',
+      {
+        name: 'سامي دوام يومي',
+        emp_code: '915',
+        department: 'كاشير',
+        shift_start: '08:00',
+        shift_end: '16:00',
+        shift_mode: 'standard',
+        shift_duration_hours: 8,
+      },
+      ownerToken
+    );
+    assert.equal(createEmpRes.status, 201, `Create employee failed: ${JSON.stringify(createEmpRes.json)}`);
+    const samiEmpId = createEmpRes.json.employee.id;
+
+    const rateRes = await api(
+      `/api/payroll/employee-rate/${samiEmpId}`,
+      'PUT',
+      { daily_rate: 250 },
+      ownerToken
+    );
+    assert.equal(rateRes.status, 200, `Rate update failed: ${JSON.stringify(rateRes.json)}`);
+
+    // Login as the new employee using synced emp_code
+    const samiLogin = await api('/api/auth/login', 'POST', {
+      password: '915',
+    });
+    assert.equal(samiLogin.status, 200, `Login failed: ${JSON.stringify(samiLogin.json)}`);
+    const samiToken = samiLogin.json.token;
+
+    // 1) Shift 1 (01:00 -> 05:00 Cairo)
+    const s1In = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: samiEmpId,
+        action_type: 'check_in',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '01:00', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(s1In.status, 201);
+    const s1Id = s1In.json.log.shift_id;
+
+    const s1Out = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: samiEmpId,
+        action_type: 'check_out',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '05:00', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(s1Out.status, 201);
+
+    // 2) Employee requests REOPEN / NEW SHIFT ("إعادة فتح - شفت/يوم جديد")
+    const reopenReq = await api(
+      '/api/attendance-requests',
+      'POST',
+      {
+        request_type: 'check_in',
+        check_in_mode: 'reopen_new_shift',
+        employee_note: 'شفت عادي جديد بعد شفت سابق',
+      },
+      samiToken
+    );
+    assert.equal(reopenReq.status, 201, `Reopen req failed: ${JSON.stringify(reopenReq.json)}`);
+    assert.ok(String(reopenReq.json.request.employee_note || '').includes('[إعادة فتح - شفت جديد]'));
+
+    const approveReopen = await api(
+      `/api/attendance-requests/${reopenReq.json.request.id}/approve`,
+      'POST',
+      { adjusted_time_hhmm: '05:30' },
+      cctvToken
+    );
+    assert.equal(approveReopen.status, 200, `Approve reopen failed: ${JSON.stringify(approveReopen.json)}`);
+    assert.equal(approveReopen.json.log.late_minutes, 0);
+    const s2Id = approveReopen.json.log.shift_id;
+    assert.ok(s2Id && s2Id !== s1Id, 'Reopen new shift must create a brand new shift row');
+
+    // Check out Shift 2 at 09:30 Cairo (4 hours = 240 min)
+    const s2Out = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: samiEmpId,
+        action_type: 'check_out',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '09:30', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(s2Out.status, 201);
+
+    // 3) Employee requests EXTRA SHIFT ("حضور إضافي / أوفر تايم")
+    const otReq = await api(
+      '/api/attendance-requests',
+      'POST',
+      {
+        request_type: 'check_in',
+        check_in_mode: 'extra_shift',
+        employee_note: 'عمل إضافي جرد ليلي',
+      },
+      samiToken
+    );
+    assert.equal(otReq.status, 201);
+    assert.ok(String(otReq.json.request.employee_note || '').includes('[شفت إضافي]'));
+
+    const approveOt = await api(
+      `/api/attendance-requests/${otReq.json.request.id}/approve`,
+      'POST',
+      { adjusted_time_hhmm: '10:00' },
+      hrToken
+    );
+    assert.equal(approveOt.status, 200);
+    assert.equal(approveOt.json.log.late_minutes, 0);
+    const s3Id = approveOt.json.log.shift_id;
+    assert.ok(s3Id && s3Id !== s1Id && s3Id !== s2Id);
+
+    const s3Out = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: samiEmpId,
+        action_type: 'check_out',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '12:00', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(s3Out.status, 201);
+
+    // 4) Direct Security/Manager POST /api/attendance with check_in_mode: 'reopen_new_shift' keeps old shifts closed
+    const directReopen = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: samiEmpId,
+        action_type: 'check_in',
+        check_in_mode: 'reopen_new_shift',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '12:30', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(directReopen.status, 201);
+    const s4Id = directReopen.json.log.shift_id;
+    assert.ok(s4Id && s4Id !== s1Id && s4Id !== s2Id && s4Id !== s3Id);
+
+    // Verify all 4 shift rows in SQLite: s1..s3 stayed permanently closed, s4 is new open
+    const rawDb = new DatabaseSync(dbPath);
+    let rows = [];
+    try {
+      rows = rawDb
+        .prepare('SELECT * FROM attendance_shifts WHERE employee_id = ? ORDER BY created_at ASC')
+        .all(samiEmpId);
+    } finally {
+      rawDb.close();
+    }
+    assert.equal(rows.length, 4);
+    const row1 = rows.find((r) => r.id === s1Id);
+    const row2 = rows.find((r) => r.id === s2Id);
+    const row3 = rows.find((r) => r.id === s3Id);
+    const row4 = rows.find((r) => r.id === s4Id);
+    assert.equal(row1.status, 'closed');
+    assert.equal(row2.status, 'closed');
+    assert.equal(row2.shift_mode, 'reopen_new_shift');
+    assert.equal(row2.late_minutes, 0);
+    assert.equal(row3.status, 'closed');
+    assert.equal(row3.shift_mode, 'extra_shift');
+    assert.equal(row3.late_minutes, 0);
+    assert.equal(row3.overtime_minutes, 120);
+    assert.equal(row4.status, 'open');
+    assert.equal(row4.shift_mode, 'reopen_new_shift');
+    assert.equal(row4.late_minutes, 0);
+
+    // 5) Check HR attendance-summary & Accountant Payroll math:
+    // s1 (standard) + s2 (reopen_new_shift) + s4 (reopen_new_shift) = 3 countedShiftDays
+    // s3 (extra_shift) adds 120m (2h) overtime without incrementing countedShiftDays!
+    const hrRes = await api(
+      `/api/hr/attendance-summary?from=${todayKey}&to=${todayKey}`,
+      'GET',
+      undefined,
+      hrToken
+    );
+    assert.equal(hrRes.status, 200);
+    const samiHr = hrRes.json.employees.find((e) => e.id === samiEmpId);
+    assert.equal(samiHr.daysPresent, 1);
+    assert.equal(samiHr.totalShifts, 4);
+    assert.equal(samiHr.countedShiftDays, 3);
+    assert.equal(samiHr.reopenNewShiftsCount, 2);
+    assert.equal(samiHr.extraShiftsCount, 1);
+    assert.ok(samiHr.totalOvertimeMinutes >= 120);
+
+    const payrollRes = await api(
+      `/api/payroll/monthly?month=${monthKey}`,
+      'GET',
+      undefined,
+      ownerToken
+    );
+    assert.equal(payrollRes.status, 200);
+    const samiPay = payrollRes.json.rows.find((r) => r.employee_id === samiEmpId);
+    assert.equal(samiPay.daysPresent, 1);
+    assert.equal(samiPay.countedShiftDays, 3);
+    // Daily rate 250 * 3 countedShiftDays = 750 basePay!
+    assert.equal(samiPay.basePay, 750);
+    assert.ok(samiPay.overtimeHours >= 2);
   });
 });
