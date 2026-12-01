@@ -15,10 +15,12 @@ import {
 import {
   AttendancePolicyConfig,
   computeMonthlyEmployeeSummary,
+  computeMultiMonthBreakdown,
   computeShiftMetrics,
   DEFAULT_TIMEZONE,
   getCairoDateKey,
   getSaturdayWeekStart,
+  getWeekdayCodeFromDateKey,
   resolveEmployeeShiftConfig,
 } from '@zayed-mart/shared';
 import type { Request, Response } from 'express';
@@ -165,6 +167,17 @@ export class HrService {
       throw new Error('تاريخ البداية يجب أن يكون قبل أو مساوياً لتاريخ النهاية');
     }
 
+    const [fy, fm, fd] = fromDateKey.split('-').map(Number);
+    const [ty, tm, td] = toDateKey.split('-').map(Number);
+    const spanDays =
+      Math.floor((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000) + 1;
+    if (spanDays > 366) {
+      throw new Error('الحد الأقصى للنطاق التاريخي في ملخص الحضور هو 366 يوماً');
+    }
+
+    const monthsCount = Math.max(1, (ty - fy) * 12 + (tm - fm) + 1);
+    const isMultiMonth = fromDateKey.slice(0, 7) !== toDateKey.slice(0, 7) || spanDays > 35;
+
     await (this.db as any).sweepOverdueOpenShifts?.(cleanBranch);
 
     const weekStartFrom = getSaturdayWeekStart(fromDateKey);
@@ -178,6 +191,7 @@ export class HrService {
       reviewQueueRows,
       dayOffDefaults,
       dayOffOverrides,
+      absenceRows,
     ] = await Promise.all([
       this.getPolicy(isAllBranches ? 'main' : cleanBranch),
       this.db.queryAll<any>(
@@ -214,6 +228,20 @@ export class HrService {
          WHERE week_start_date >= ? AND week_start_date <= ?`,
         [weekStartFrom, weekStartTo]
       ),
+      (isAllBranches
+        ? this.db.queryAll<any>(
+            `SELECT * FROM attendance_absences
+             WHERE status = 'active' AND date_key >= ? AND date_key <= ?
+             ORDER BY date_key ASC`,
+            [fromDateKey, toDateKey]
+          )
+        : this.db.queryAll<any>(
+            `SELECT * FROM attendance_absences
+             WHERE branch_id = ? AND status = 'active' AND date_key >= ? AND date_key <= ?
+             ORDER BY date_key ASC`,
+            [cleanBranch, fromDateKey, toDateKey]
+          )
+      ).catch(() => []),
     ]);
 
     if (this.db.needsProfileAvatarFallback && !this.db.schemaCaps.employeesAvatars) {
@@ -247,6 +275,15 @@ export class HrService {
       else shiftsByEmp.set(empId, [sh]);
     }
 
+    const absencesByEmp = new Map<string, any[]>();
+    for (const abs of absenceRows) {
+      const empId = String(abs.employee_id || '');
+      if (!empId) continue;
+      const list = absencesByEmp.get(empId);
+      if (list) list.push(abs);
+      else absencesByEmp.set(empId, [abs]);
+    }
+
     const pendingReviewCountByEmp = new Map<string, number>();
     for (const rq of reviewQueueRows) {
       const empId = String(rq.employee_id || '');
@@ -277,6 +314,7 @@ export class HrService {
     let sumOvertimeMinutes = 0;
     let sumLateMinutes = 0;
     let sumAbsentDays = 0;
+    let sumExcusedDays = 0;
     let bonusEligibleCount = 0;
     let scoreSum = 0;
     let evaluatedCount = 0;
@@ -284,8 +322,9 @@ export class HrService {
     const employeeRows = filteredEmployees.map((emp) => {
       const empId = String(emp.id);
       const empShifts = shiftsByEmp.get(empId) || [];
+      const empAbsences = absencesByEmp.get(empId) || [];
       const resolvedShift = resolveEmployeeShiftConfig(emp);
-      const summary = computeMonthlyEmployeeSummary({
+      const summaryInput = {
         employee: emp,
         shifts: empShifts,
         dayOffDefault: defaultOffByEmp.get(empId) || null,
@@ -294,12 +333,18 @@ export class HrService {
         toDateKey,
         todayDateKey: todayCairoKey,
         policy,
-      });
+        explicitAbsences: empAbsences,
+      };
+      const summary = computeMonthlyEmployeeSummary(summaryInput);
+      const monthlyBreakdown = isMultiMonth
+        ? computeMultiMonthBreakdown(summaryInput).months
+        : undefined;
 
       sumNetMinutes += summary.totalNetMinutes;
       sumOvertimeMinutes += summary.totalOvertimeMinutes;
       sumLateMinutes += summary.totalLateMinutes;
       sumAbsentDays += summary.daysAbsent;
+      sumExcusedDays += summary.daysExcusedAbsence ?? 0;
       if (summary.bonusEligible) bonusEligibleCount += 1;
       if (summary.daysPresent + summary.daysAbsent > 0) {
         scoreSum += summary.punctualityScore;
@@ -325,6 +370,8 @@ export class HrService {
         daysEarly: summary.daysEarly,
         daysLate: summary.daysLate,
         daysAbsent: summary.daysAbsent,
+        daysExcusedAbsence: summary.daysExcusedAbsence ?? 0,
+        explicitAbsenceCount: summary.explicitAbsenceCount ?? 0,
         daysScheduledOff: summary.daysScheduledOff,
         daysWorkedOnOff: summary.daysWorkedOnOff,
         autoClosedCount: summary.autoClosedCount,
@@ -341,6 +388,7 @@ export class HrService {
         bonusEligible: summary.bonusEligible,
         bonusReason: summary.bonusReason,
         pendingReviewCount: pendingReviewCountByEmp.get(empId) || 0,
+        ...(monthlyBreakdown ? { monthlyBreakdown } : {}),
       };
     });
 
@@ -358,7 +406,14 @@ export class HrService {
       totalLateMinutes: sumLateMinutes,
       bonusEligibleCount,
       totalAbsentDays: sumAbsentDays,
+      totalExcusedDays: sumExcusedDays,
     };
+
+    const fromMonth = fromDateKey.slice(0, 7);
+    const currentMonth = todayCairoKey.slice(0, 7);
+    const dayOfMonth = Number(todayCairoKey.slice(8, 10) || '1');
+    const isNewMonthEmptyHint =
+      fromMonth === currentMonth && toDateKey >= fromDateKey && dayOfMonth <= 5 && shifts.length === 0;
 
     return {
       ok: true,
@@ -366,10 +421,240 @@ export class HrService {
       to: toDateKey,
       branchId: cleanBranch,
       todayCairoKey,
+      periodSummary: {
+        fromDateKey,
+        toDateKey,
+        monthsCount,
+        isNewMonthEmptyHint,
+      },
       policy,
       kpis,
       employees: employeeRows,
       autoCloseReviewQueue,
+    };
+  }
+
+  public async getRollCall(params: {
+    date?: string;
+    department?: string;
+    branchId?: string;
+  }) {
+    const rawDate = String(params.date || '').trim();
+    if (rawDate && !DATE_KEY_REGEX.test(rawDate)) {
+      throw new Error('صيغة التاريخ غير صالحة (المطلوب YYYY-MM-DD)');
+    }
+    const dateKey = rawDate || getCairoDateKey();
+    const cleanBranch = String(params.branchId || 'main').trim() || 'main';
+    const isAllBranches = cleanBranch === 'all';
+    const filterDept = String(params.department || '').trim();
+    const weekStartSat = getSaturdayWeekStart(dateKey);
+    const weekdayCode = getWeekdayCodeFromDateKey(dateKey);
+
+    await Promise.resolve((this.db as any).sweepOverdueOpenShifts?.(cleanBranch)).catch(() => {});
+
+    const [allEmployees, shifts, logs, absenceRows, dayOffDefaults, dayOffOverrides] =
+      await Promise.all([
+        this.db.queryAll<any>(
+          'SELECT * FROM employees WHERE is_active = 1 ORDER BY department, emp_code, name'
+        ),
+        isAllBranches
+          ? this.db.queryAll<any>(
+              `SELECT * FROM attendance_shifts
+               WHERE shift_date_key = ?
+               ORDER BY check_in_at ASC`,
+              [dateKey]
+            )
+          : this.db.queryAll<any>(
+              `SELECT * FROM attendance_shifts
+               WHERE branch_id = ? AND shift_date_key = ?
+               ORDER BY check_in_at ASC`,
+              [cleanBranch, dateKey]
+            ),
+        this.db
+          .queryAll<any>(
+            `SELECT * FROM attendance_logs
+             WHERE shift_date_key = ? OR date_key = ?
+             ORDER BY timestamp ASC`,
+            [dateKey, dateKey]
+          )
+          .catch(() => []),
+        (isAllBranches
+          ? this.db.queryAll<any>(
+              `SELECT * FROM attendance_absences
+               WHERE status = 'active' AND date_key = ?`,
+              [dateKey]
+            )
+          : this.db.queryAll<any>(
+              `SELECT * FROM attendance_absences
+               WHERE branch_id = ? AND status = 'active' AND date_key = ?`,
+              [cleanBranch, dateKey]
+            )
+        ).catch(() => []),
+        this.db.queryAll<any>('SELECT * FROM employee_dayoff_defaults'),
+        this.db.queryAll<any>(
+          `SELECT * FROM weekly_dayoff_overrides
+           WHERE week_start_date = ?`,
+          [weekStartSat]
+        ),
+      ]);
+
+    if (this.db.needsProfileAvatarFallback && !this.db.schemaCaps.employeesAvatars) {
+      const avatarMap = await this.db.loadProfileAvatarsMap();
+      this.db.applyProfileAvatarMap(avatarMap, { employees: allEmployees });
+    }
+
+    const filteredEmployees = allEmployees.filter((emp) => {
+      if (!isAllBranches && String(emp.branch_id || 'main').trim() !== cleanBranch) {
+        return false;
+      }
+      if (filterDept && filterDept !== 'all' && String(emp.department || '').trim() !== filterDept) {
+        return false;
+      }
+      return true;
+    });
+
+    const shiftsByEmp = new Map<string, any[]>();
+    for (const sh of shifts) {
+      const empId = String(sh.employee_id || '');
+      if (!empId) continue;
+      const list = shiftsByEmp.get(empId);
+      if (list) list.push(sh);
+      else shiftsByEmp.set(empId, [sh]);
+    }
+
+    const latestLogByEmp = new Map<string, any>();
+    for (const log of logs) {
+      const empId = String(log.employee_id || '');
+      if (!empId) continue;
+      latestLogByEmp.set(empId, log);
+    }
+
+    const absenceByEmp = new Map<string, any>();
+    for (const abs of absenceRows) {
+      const empId = String(abs.employee_id || '');
+      if (!empId) continue;
+      absenceByEmp.set(empId, abs);
+    }
+
+    const defaultOffByEmp = new Map<string, string>();
+    for (const d of dayOffDefaults) {
+      if (d.employee_id && d.day_of_week) {
+        defaultOffByEmp.set(String(d.employee_id), String(d.day_of_week));
+      }
+    }
+
+    const overrideOffByEmp = new Map<string, string>();
+    for (const ov of dayOffOverrides) {
+      if (ov.employee_id && ov.day_of_week) {
+        overrideOffByEmp.set(String(ov.employee_id), String(ov.day_of_week));
+      }
+    }
+
+    let presentCount = 0;
+    let lateCount = 0;
+    let checkedOutCount = 0;
+    let onBreakCount = 0;
+    let absentCount = 0;
+    let excusedCount = 0;
+    let dayOffCount = 0;
+
+    const rows = filteredEmployees.map((emp) => {
+      const empId = String(emp.id);
+      const resolvedShift = resolveEmployeeShiftConfig(emp, weekdayCode);
+      const empShifts = shiftsByEmp.get(empId) || [];
+      const latestLog = latestLogByEmp.get(empId) || null;
+      const absenceRecord = absenceByEmp.get(empId) || null;
+      const effectiveOffDay = overrideOffByEmp.get(empId) || defaultOffByEmp.get(empId) || null;
+      const isScheduledOff =
+        resolvedShift.isDayOff || (effectiveOffDay !== null && effectiveOffDay === weekdayCode);
+
+      let status: string;
+      let checkInAt: string | null = null;
+      let checkOutAt: string | null = null;
+      let lateMinutes = 0;
+
+      if (empShifts.length > 0) {
+        const firstShift = empShifts[0];
+        const latestShift = empShifts[empShifts.length - 1];
+        checkInAt = firstShift.check_in_at || null;
+        checkOutAt = latestShift.check_out_at || null;
+        lateMinutes = empShifts.reduce(
+          (maxLate, s) => Math.max(maxLate, Number(s.late_minutes || 0)),
+          0
+        );
+
+        const isOpen =
+          latestShift.status === 'open' || latestShift.status === 'on_break';
+        const isBreakActive =
+          isOpen &&
+          (latestShift.status === 'on_break' || latestLog?.action_type === 'break_start');
+
+        if (isBreakActive) {
+          status = 'on_break';
+          onBreakCount += 1;
+        } else if (isOpen) {
+          const isLate =
+            latestShift.punctuality_status === 'late' || lateMinutes > 0;
+          if (isLate) {
+            status = 'late';
+            lateCount += 1;
+          } else {
+            status = 'present';
+            presentCount += 1;
+          }
+        } else {
+          status = 'checked_out';
+          checkedOutCount += 1;
+        }
+      } else if (absenceRecord) {
+        const absType = String(absenceRecord.absence_type || 'unexcused').trim().toLowerCase();
+        if (absType === 'excused' || absType === 'sick') {
+          status = 'excused';
+          excusedCount += 1;
+        } else {
+          status = 'absent_marked';
+          absentCount += 1;
+        }
+      } else if (isScheduledOff) {
+        status = 'day_off';
+        dayOffCount += 1;
+      } else {
+        status = 'absent_unmarked';
+        absentCount += 1;
+      }
+
+      return {
+        id: emp.id,
+        emp_code: emp.emp_code || '',
+        name: emp.name,
+        department: emp.department || '',
+        role_title: emp.role_title || '',
+        avatar_color: emp.avatar_color || '#22A05B',
+        avatar_url: emp.avatar_url || '',
+        shift_start: resolvedShift.shiftStart,
+        shift_end: resolvedShift.shiftEnd,
+        status,
+        checkInAt,
+        checkOutAt,
+        lateMinutes,
+        absence: absenceRecord,
+      };
+    });
+
+    return {
+      ok: true,
+      dateKey,
+      counts: {
+        total: rows.length,
+        presentCount,
+        lateCount,
+        checkedOutCount,
+        onBreakCount,
+        absentCount,
+        excusedCount,
+        dayOffCount,
+      },
+      rows,
     };
   }
 
@@ -706,6 +991,7 @@ export class HrController {
     @Query('department') department: string | undefined,
     @Query('shift_mode') shiftMode: string | undefined,
     @Query('branch_id') branchId: string | undefined,
+    @Query('branchId') branchIdAlt: string | undefined,
     @Res() res: Response
   ) {
     try {
@@ -714,12 +1000,45 @@ export class HrController {
         to,
         department,
         shiftMode,
-        branchId,
+        branchId: branchId || branchIdAlt,
       });
       return res.json(payload);
     } catch (err: any) {
       const msg = err?.message || 'تعذر تحميل ملخص الحضور';
-      const status = msg.includes('تاريخ') ? 400 : 500;
+      const status =
+        typeof err?.getStatus === 'function'
+          ? err.getStatus()
+          : msg.includes('تاريخ') || msg.includes('366')
+          ? 400
+          : 500;
+      return res.status(status).json({ ok: false, error: msg });
+    }
+  }
+
+  @Get('roll-call')
+  @RequireAnyPermission(['hr:read', 'attendance:read'])
+  async getRollCall(
+    @Query('date') date: string | undefined,
+    @Query('department') department: string | undefined,
+    @Query('branchId') branchId: string | undefined,
+    @Query('branch_id') branchIdAlt: string | undefined,
+    @Res() res: Response
+  ) {
+    try {
+      const payload = await this.hr.getRollCall({
+        date,
+        department,
+        branchId: branchId || branchIdAlt,
+      });
+      return res.json(payload);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر تحميل كشف الحضور اليومي';
+      const status =
+        typeof err?.getStatus === 'function'
+          ? err.getStatus()
+          : msg.includes('تاريخ')
+          ? 400
+          : 500;
       return res.status(status).json({ ok: false, error: msg });
     }
   }
