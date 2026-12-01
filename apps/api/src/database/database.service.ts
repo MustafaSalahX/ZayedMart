@@ -54,6 +54,7 @@ import {
   V5_DDL_STATEMENTS,
   V5_EMPLOYEES_COLUMNS,
 } from './schema-v5';
+import { ensureV6Schema } from './schema-v6';
 
 export const VALID_THEMES = new Set([
   'zayed-fresh',
@@ -923,11 +924,11 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         const rows = this.useSupabaseRpc
           ? (
               await execSupabaseRpcSql<{ key: string; value: string }>(
-                "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5')"
+                "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5', 'migration_v6_tables', 'migration_rbac_v6')"
               )
             ).rows
           : await this.queryAll<{ key: string; value: string }>(
-              "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5')"
+              "SELECT key, value FROM settings WHERE key IN ('session_hmac_secret', 'migration_rbac_walkie_v38', 'migration_schedule_tables_v41', 'migration_rbac_schedule_v41', 'migration_cctv_verify_v42', 'migration_rbac_attendance_strict_v42', 'migration_role_profiles_v43', 'migration_rbac_profile_self_v43', 'migration_profile_avatars_table_v44', 'migration_v5_tables', 'migration_rbac_v5', 'migration_attendance_shifts_v5', 'migration_v6_tables', 'migration_rbac_v6')"
             );
         const secretRow = rows.find((r) => r.key === 'session_hmac_secret');
         if (secretRow?.value) {
@@ -977,6 +978,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           ) {
             await ensureV5Schema(this as any).catch(() => {});
           }
+          const v6TablesMigrated = rows.find((r) => r.key === 'migration_v6_tables');
+          if (v6TablesMigrated?.value !== 'done' || Boolean(this.sqliteDb) || Boolean(this.pgPool)) {
+            await ensureV6Schema(this as any).catch(() => {});
+          }
           const migratedWalkie = rows.find((r) => r.key === 'migration_rbac_walkie_v38');
           const migratedScheduleRbac = rows.find((r) => r.key === 'migration_rbac_schedule_v41');
           const migratedStrictAttendance = rows.find(
@@ -986,12 +991,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
             (r) => r.key === 'migration_rbac_profile_self_v43'
           );
           const migratedRbacV5 = rows.find((r) => r.key === 'migration_rbac_v5');
+          const migratedRbacV6 = rows.find((r) => r.key === 'migration_rbac_v6');
           if (
             migratedWalkie?.value !== 'done' ||
             migratedScheduleRbac?.value !== 'done' ||
             migratedStrictAttendance?.value !== 'done' ||
             migratedProfileSelf?.value !== 'done' ||
-            migratedRbacV5?.value !== 'done'
+            migratedRbacV5?.value !== 'done' ||
+            migratedRbacV6?.value !== 'done'
           ) {
             await this.ensureRolePoliciesUpToDate(new Date().toISOString()).catch(() => {});
           }
@@ -1061,6 +1068,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     await this.ensureCctvVerifyV42Migration();
     await this.ensureRoleProfilesV43Migration();
     await ensureV5Schema(this as any).catch(() => {});
+    await ensureV6Schema(this as any).catch(() => {});
     await this.refreshSchemaCapabilities();
     await this.ensureRolePoliciesUpToDate(nowIso);
     await backfillAttendanceShifts(this as any).catch(() => {});
@@ -1702,6 +1710,24 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         nowIso
       );
       await this.upsertSetting('migration_rbac_v5', 'done');
+    }
+
+    const migratedRbacV6 = await this.queryOne<{ value: string }>(
+      "SELECT value FROM settings WHERE key = 'migration_rbac_v6'"
+    );
+    if (migratedRbacV6?.value !== 'done') {
+      await this.mergeRolePolicyPermissions(
+        {
+          owner: ['attendance:mark_absent', 'chef:read', 'chef:write', 'cs:read', 'cs:write'],
+          manager: ['attendance:mark_absent', 'chef:read', 'chef:write', 'cs:read', 'cs:write'],
+          supervisor: ['attendance:mark_absent', 'chef:read', 'chef:write', 'cs:read', 'cs:write'],
+          hr: ['attendance:mark_absent'],
+          cctv: ['attendance:mark_absent'],
+          security: ['attendance:mark_absent'],
+        },
+        nowIso
+      );
+      await this.upsertSetting('migration_rbac_v6', 'done');
     }
   }
 
@@ -3391,6 +3417,20 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     } catch {
       // non-fatal if attendance_shifts not yet provisioned
+    }
+
+    if (action_type === 'check_in') {
+      try {
+        const cancelAt = new Date().toISOString();
+        await this.execute(
+          `UPDATE attendance_absences
+           SET status = 'cancelled', cancelled_by_name = 'حضور فعلي', cancelled_at = ?, updated_at = ?
+           WHERE employee_id = ? AND date_key = ? AND status = 'active'`,
+          [cancelAt, cancelAt, emp.id, dateKey]
+        );
+      } catch {
+        // non-fatal if attendance_absences table is empty or not yet provisioned
+      }
     }
 
     const actionArabicMap: Record<string, string> = {

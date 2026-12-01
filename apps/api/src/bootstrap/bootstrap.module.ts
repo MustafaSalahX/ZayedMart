@@ -10,7 +10,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { createClient } from '@supabase/supabase-js';
-import { getLocalDateKey, normalizeDigits } from '@zayed-mart/shared';
+import { DEFAULT_TIMEZONE, getLocalDateKey, normalizeDigits } from '@zayed-mart/shared';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,6 +78,7 @@ export class BootstrapController {
   @Get('bootstrap')
   async bootstrap(
     @Query('date') date: string | undefined,
+    @Query('branchId') branchId: string | undefined,
     @CurrentAuth() auth: AuthContext,
     @Res() res: Response
   ) {
@@ -87,9 +88,93 @@ export class BootstrapController {
         auth,
         this.realtime.getPublicCloudRealtimeConfig()
       );
-      return res.json(data);
+      const targetDate = String(
+        (data as any)?.dateKey || date || getLocalDateKey(new Date(), DEFAULT_TIMEZONE)
+      ).trim();
+      const resolvedBranchId =
+        String(branchId || (data as any)?.activeBranch?.id || 'main').trim() || 'main';
+      const isAllBranches = resolvedBranchId === 'all';
+      const isKiosk = auth?.user?.role === 'kiosk';
+
+      const [todayAbsences, openChefTasksCount, openCsTicketsCount] = isKiosk
+        ? [[], 0, 0]
+        : await Promise.all([
+            this.loadTodayAbsencesSafe(targetDate, resolvedBranchId, isAllBranches),
+            this.loadOpenChefTasksCountSafe(targetDate, resolvedBranchId, isAllBranches),
+            this.loadOpenCsTicketsCountSafe(resolvedBranchId, isAllBranches),
+          ]);
+
+      return res.json({
+        ...data,
+        todayAbsences,
+        openChefTasksCount,
+        openCsTicketsCount,
+        summary: {
+          ...(data as any)?.summary,
+          todayAbsencesCount: todayAbsences.length,
+          openChefTasksCount,
+          openCsTicketsCount,
+        },
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
+    }
+  }
+
+  private async loadTodayAbsencesSafe(
+    dateKey: string,
+    branchId: string,
+    isAllBranches: boolean
+  ): Promise<any[]> {
+    try {
+      const sql = isAllBranches
+        ? `SELECT * FROM attendance_absences
+           WHERE date_key = ? AND status = 'active'
+           ORDER BY created_at DESC`
+        : `SELECT * FROM attendance_absences
+           WHERE date_key = ? AND branch_id = ? AND status = 'active'
+           ORDER BY created_at DESC`;
+      const params = isAllBranches ? [dateKey] : [dateKey, branchId];
+      return (await this.db.queryAll<any>(sql, params)) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async loadOpenChefTasksCountSafe(
+    dateKey: string,
+    branchId: string,
+    isAllBranches: boolean
+  ): Promise<number> {
+    try {
+      const sql = isAllBranches
+        ? `SELECT COUNT(*) AS cnt FROM chef_prep_tasks
+           WHERE date_key = ? AND status != 'done'`
+        : `SELECT COUNT(*) AS cnt FROM chef_prep_tasks
+           WHERE date_key = ? AND branch_id = ? AND status != 'done'`;
+      const params = isAllBranches ? [dateKey] : [dateKey, branchId];
+      const row = await this.db.queryOne<{ cnt: number }>(sql, params);
+      return Number(row?.cnt || 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  private async loadOpenCsTicketsCountSafe(
+    branchId: string,
+    isAllBranches: boolean
+  ): Promise<number> {
+    try {
+      const sql = isAllBranches
+        ? `SELECT COUNT(*) AS cnt FROM customer_service_tickets
+           WHERE status IN ('open', 'in_progress')`
+        : `SELECT COUNT(*) AS cnt FROM customer_service_tickets
+           WHERE branch_id = ? AND status IN ('open', 'in_progress')`;
+      const params = isAllBranches ? [] : [branchId];
+      const row = await this.db.queryOne<{ cnt: number }>(sql, params);
+      return Number(row?.cnt || 0);
+    } catch {
+      return 0;
     }
   }
 

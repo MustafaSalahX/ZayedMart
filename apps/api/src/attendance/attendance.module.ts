@@ -2,16 +2,27 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   Module,
   Param,
   Patch,
   Post,
   Put,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
-import { getLocalDateKey, getLocalTimeHMS, normalizeDigits } from '@zayed-mart/shared';
+import {
+  DEFAULT_TIMEZONE,
+  getCairoDateKey,
+  getLocalDateKey,
+  getLocalTimeHMS,
+  getZonedParts,
+  normalizeDigits,
+  zonedWallTimeToUtcDate,
+} from '@zayed-mart/shared';
+import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { getClientIp } from '../common/crypto.util';
 import {
@@ -23,6 +34,17 @@ import {
 import { DatabaseService } from '../database/database.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { AttendanceRequestsController } from './attendance-requests.controller';
+
+const VALID_ABSENCE_TYPES = ['unexcused', 'excused', 'sick', 'emergency'] as const;
+const VALID_ATTENDANCE_ACTIONS = ['check_in', 'break_start', 'break_end', 'check_out'] as const;
+const HHMM_OR_HMS_REGEX = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
+const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const ACTION_ARABIC_LABEL: Record<string, string> = {
+  check_in: 'حضور',
+  break_start: 'بدء استراحة',
+  break_end: 'عودة من الاستراحة',
+  check_out: 'انصراف',
+};
 
 @Controller('api/attendance')
 export class AttendanceController {
@@ -401,6 +423,392 @@ export class AttendanceController {
     @Res() res: Response
   ) {
     return this.verifyOne(id, body, auth, req, res);
+  }
+
+  @Get('absences')
+  @RequirePermission('attendance:mark_absent')
+  async listAbsences(
+    @Query('date') rawDate: string | undefined,
+    @Query('from') rawFrom: string | undefined,
+    @Query('to') rawTo: string | undefined,
+    @Query('branchId') rawBranchId: string | undefined,
+    @Query('branch_id') rawBranchIdSnake: string | undefined,
+    @Query('includeCancelled') rawIncludeCancelled: string | undefined,
+    @Res() res: Response
+  ) {
+    try {
+      const dateParam = normalizeDigits(String(rawDate || '').trim());
+      const fromParam = normalizeDigits(String(rawFrom || '').trim());
+      const toParam = normalizeDigits(String(rawTo || '').trim());
+      const branchId = String(rawBranchId ?? rawBranchIdSnake ?? '').trim();
+      const includeCancelled =
+        rawIncludeCancelled === '1' || rawIncludeCancelled === 'true';
+
+      const conditions: string[] = [];
+      const params: any[] = [];
+
+      if (DATE_KEY_REGEX.test(dateParam)) {
+        conditions.push('date_key = ?');
+        params.push(dateParam);
+      } else {
+        if (DATE_KEY_REGEX.test(fromParam)) {
+          conditions.push('date_key >= ?');
+          params.push(fromParam);
+        }
+        if (DATE_KEY_REGEX.test(toParam)) {
+          conditions.push('date_key <= ?');
+          params.push(toParam);
+        }
+      }
+
+      if (branchId && branchId !== 'all') {
+        conditions.push('branch_id = ?');
+        params.push(branchId);
+      }
+
+      if (!includeCancelled) {
+        conditions.push(`status = 'active'`);
+      }
+
+      const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+      const absences = await this.db.queryAll<any>(
+        `SELECT * FROM attendance_absences ${whereSql} ORDER BY date_key DESC, created_at DESC LIMIT 500`,
+        params
+      );
+
+      return res.json({ ok: true, absences });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  @Post('mark-absent')
+  @RequirePermission('attendance:mark_absent')
+  async markAbsent(
+    @Body() body: any,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    try {
+      const employeeId = String(body?.employee_id || '').trim();
+      if (!employeeId) {
+        return res.status(400).json({ error: 'يرجى تحديد الموظف' });
+      }
+
+      const emp = await this.db.queryOne<any>(
+        'SELECT * FROM employees WHERE id = ? AND is_active = 1 LIMIT 1',
+        [employeeId]
+      );
+      if (!emp) {
+        return res.status(404).json({ error: 'الموظف غير موجود أو غير نشط' });
+      }
+
+      const rawDateKey = normalizeDigits(String(body?.date_key || '').trim());
+      if (rawDateKey && !DATE_KEY_REGEX.test(rawDateKey)) {
+        return res.status(400).json({ error: 'صيغة التاريخ غير صالحة (المطلوب YYYY-MM-DD)' });
+      }
+      const dateKey = rawDateKey || getLocalDateKey();
+
+      const rawAbsenceType = String(body?.absence_type || 'unexcused').trim();
+      if (!(VALID_ABSENCE_TYPES as readonly string[]).includes(rawAbsenceType)) {
+        return res.status(400).json({ error: 'نوع الغياب غير صالح' });
+      }
+      const absenceType = rawAbsenceType;
+      const reason = String(body?.reason || '').trim().slice(0, 300);
+      const branchId = String(body?.branch_id || emp.branch_id || 'main').trim() || 'main';
+
+      const existingCheckInLog = await this.db.queryOne<any>(
+        `SELECT id FROM attendance_logs
+         WHERE employee_id = ? AND (date_key = ? OR shift_date_key = ?) AND action_type = 'check_in'
+         LIMIT 1`,
+        [emp.id, dateKey, dateKey]
+      );
+      const existingShift = await this.db
+        .queryOne<any>(
+          `SELECT id FROM attendance_shifts
+           WHERE employee_id = ? AND shift_date_key = ? AND COALESCE(check_in_at, '') != ''
+           LIMIT 1`,
+          [emp.id, dateKey]
+        )
+        .catch(() => null);
+
+      if (existingCheckInLog || existingShift) {
+        return res.status(409).json({ error: 'الموظف مسجل حضور بالفعل في هذا اليوم' });
+      }
+
+      const nowIso = new Date().toISOString();
+      await this.db.execute(
+        `UPDATE attendance_absences
+         SET status = 'cancelled',
+             cancelled_by_name = ?,
+             cancelled_at = ?,
+             updated_at = ?
+         WHERE employee_id = ? AND date_key = ? AND status = 'active'`,
+        [auth.user.display_name, nowIso, nowIso, emp.id, dateKey]
+      );
+
+      const absenceId = crypto.randomUUID();
+      await this.db.execute(
+        `INSERT INTO attendance_absences (
+          id, branch_id, employee_id, employee_name, department, date_key,
+          absence_type, reason, recorded_by_user_id, recorded_by_name, recorded_by_role,
+          status, cancelled_by_name, cancelled_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', '', ?, ?)`,
+        [
+          absenceId,
+          branchId,
+          emp.id,
+          emp.name,
+          emp.department || '',
+          dateKey,
+          absenceType,
+          reason,
+          auth.user.id,
+          auth.user.display_name,
+          auth.user.role,
+          nowIso,
+          nowIso,
+        ]
+      );
+
+      const absence = await this.db.queryOne<any>(
+        'SELECT * FROM attendance_absences WHERE id = ?',
+        [absenceId]
+      );
+
+      await this.db.recordAuditLog({
+        userId: auth.user.id,
+        userName: auth.user.display_name,
+        role: auth.user.role,
+        action: 'تغييب موظف',
+        details: `تغييب الموظف "${emp.name}" (${emp.department || ''}) بتاريخ ${dateKey} — النوع: ${absenceType}${reason ? ` — ${reason}` : ''}`,
+        ip: getClientIp(req),
+        severity: 'warning',
+      });
+
+      await this.realtime.broadcastStoreUpdate('attendance');
+      return res.status(201).json({ ok: true, absence });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  @Delete('mark-absent/:id')
+  @RequirePermission('attendance:mark_absent')
+  async cancelAbsence(
+    @Param('id') id: string,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    try {
+      const existing = await this.db.queryOne<any>(
+        'SELECT * FROM attendance_absences WHERE id = ? LIMIT 1',
+        [id]
+      );
+      if (!existing) {
+        return res.status(404).json({ error: 'سجل الغياب غير موجود' });
+      }
+
+      const nowIso = new Date().toISOString();
+      await this.db.execute(
+        `UPDATE attendance_absences
+         SET status = 'cancelled',
+             cancelled_by_name = ?,
+             cancelled_at = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        [auth.user.display_name, nowIso, nowIso, existing.id]
+      );
+
+      await this.db.recordAuditLog({
+        userId: auth.user.id,
+        userName: auth.user.display_name,
+        role: auth.user.role,
+        action: 'إلغاء تغييب موظف',
+        details: `إلغاء غياب الموظف "${existing.employee_name}" بتاريخ ${existing.date_key}`,
+        ip: getClientIp(req),
+      });
+
+      await this.realtime.broadcastStoreUpdate('attendance');
+      return res.json({ ok: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  @Post('grant-permission')
+  @RequireAnyPermission(['attendance:write', 'attendance:requests_approve'])
+  async grantPermission(
+    @Body() body: any,
+    @CurrentAuth() auth: AuthContext,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    try {
+      const employeeId = String(body?.employee_id || '').trim();
+      const actionType = String(body?.action_type || '').trim();
+      if (!employeeId || !(VALID_ATTENDANCE_ACTIONS as readonly string[]).includes(actionType)) {
+        return res.status(400).json({ error: 'بيانات منح الإذن غير مكتملة أو نوع الحركة غير صالح' });
+      }
+
+      const emp = await this.db.queryOne<any>(
+        'SELECT * FROM employees WHERE id = ? AND is_active = 1 LIMIT 1',
+        [employeeId]
+      );
+      if (!emp) {
+        return res.status(404).json({ error: 'الموظف غير موجود أو غير نشط' });
+      }
+
+      const now = new Date();
+      const rawDateKey = normalizeDigits(String(body?.date_key || '').trim());
+      const rawTimeHhmm = normalizeDigits(String(body?.time_hhmm || '').trim());
+
+      if (rawDateKey && !DATE_KEY_REGEX.test(rawDateKey)) {
+        return res.status(400).json({ error: 'صيغة التاريخ غير صالحة (المطلوب YYYY-MM-DD)' });
+      }
+      if (rawTimeHhmm && !HHMM_OR_HMS_REGEX.test(rawTimeHhmm)) {
+        return res.status(400).json({
+          error: 'صيغة الوقت غير صالحة (المطلوب HH:MM بتوقيت القاهرة)',
+        });
+      }
+
+      let effectiveDate: Date;
+      if (rawDateKey || rawTimeHhmm) {
+        const targetDateKey = rawDateKey || getCairoDateKey(now);
+        const targetTime = rawTimeHhmm || getZonedParts(now, DEFAULT_TIMEZONE).hhmm;
+        effectiveDate = zonedWallTimeToUtcDate(targetDateKey, targetTime, DEFAULT_TIMEZONE);
+        if (Number.isNaN(effectiveDate.getTime())) {
+          return res.status(400).json({ error: 'تعذر تحويل التاريخ والوقت بتوقيت القاهرة' });
+        }
+      } else {
+        effectiveDate = now;
+      }
+
+      const branchId = String(emp.branch_id || 'main').trim() || 'main';
+      let allowedBreakMinutes = 0;
+      let breakReason = '';
+      if (actionType === 'break_start') {
+        const rawBreakMin = body?.allowed_break_minutes;
+        const hasBreakMin =
+          rawBreakMin !== undefined && rawBreakMin !== null && String(rawBreakMin).trim() !== '';
+        if (hasBreakMin) {
+          const parsedBreak = Number(normalizeDigits(String(rawBreakMin).trim()));
+          if (!Number.isFinite(parsedBreak) || parsedBreak < 1 || parsedBreak > 240) {
+            return res.status(400).json({
+              error: 'مدة البريك المسموحة يجب أن تكون رقمًا بين 1 و 240 دقيقة',
+            });
+          }
+          allowedBreakMinutes = Math.round(parsedBreak);
+        } else {
+          const policyFn = (this.db as any).getAttendancePolicy;
+          const policy =
+            typeof policyFn === 'function'
+              ? await policyFn.call(this.db, branchId).catch(() => null)
+              : null;
+          allowedBreakMinutes = Number(policy?.max_break_minutes || 30);
+        }
+        breakReason = String(body?.break_reason || '').trim().slice(0, 200);
+      }
+
+      const note = String(body?.note || '').trim().slice(0, 300);
+      const effectiveIso = effectiveDate.toISOString();
+      const effectiveDateKey = getCairoDateKey(effectiveDate);
+      const requestId = crypto.randomUUID();
+      const autoVerified = auth.has('attendance:verify');
+
+      const createdLog = await this.db.insertAttendanceLog({
+        emp,
+        action_type: actionType,
+        timestamp: effectiveIso,
+        note: note || 'إذن إداري مباشر',
+        recorded_by: `${auth.actorLabel} (إذن مباشر)`,
+        autoVerified,
+        verified_by: autoVerified ? auth.actorLabel : '',
+        cctv_status: autoVerified ? 'confirmed' : 'pending',
+        cctv_note: note,
+        allowed_break_minutes: allowedBreakMinutes,
+        break_reason: breakReason,
+        source: 'direct_permission',
+        request_id: requestId,
+        actorUser: auth.user,
+        ip: getClientIp(req),
+      } as any);
+
+      const nowIso = new Date().toISOString();
+      const resultingLogId = String(createdLog?.id || '');
+      const resultingShiftId = String((createdLog as any)?.shift_id || '');
+
+      await this.db.execute(
+        `INSERT INTO attendance_requests (
+          id, branch_id, employee_id, employee_name, department, requester_user_id,
+          request_type, requested_at, date_key, requested_break_minutes, break_reason,
+          employee_note, status, reviewed_by_user_id, reviewed_by_name, reviewed_by_role,
+          reviewed_at, approved_effective_at, rejection_reason, resulting_log_id,
+          resulting_shift_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+        [
+          requestId,
+          branchId,
+          emp.id,
+          emp.name,
+          emp.department || '',
+          auth.user.id,
+          actionType,
+          nowIso,
+          effectiveDateKey,
+          allowedBreakMinutes,
+          breakReason,
+          note || 'إذن إداري مباشر',
+          auth.user.id,
+          auth.user.display_name,
+          auth.user.role,
+          nowIso,
+          effectiveIso,
+          resultingLogId,
+          resultingShiftId,
+          nowIso,
+          nowIso,
+        ]
+      );
+
+      const createdRequest = await this.db.queryOne<any>(
+        'SELECT * FROM attendance_requests WHERE id = ?',
+        [requestId]
+      );
+
+      await this.db.recordAuditLog({
+        userId: auth.user.id,
+        userName: auth.user.display_name,
+        role: auth.user.role,
+        action: `منح إذن حضور مباشر (${ACTION_ARABIC_LABEL[actionType] || actionType})`,
+        details: `منح إذن مباشر للموظف "${emp.name}" بتاريخ ${effectiveDateKey} الساعة ${getZonedParts(effectiveDate, DEFAULT_TIMEZONE).hhmm}${allowedBreakMinutes ? ` (${allowedBreakMinutes} د)` : ''}${note ? ` — ${note}` : ''}`,
+        ip: getClientIp(req),
+      });
+
+      await this.realtime.broadcastTargetedEvent(
+        'attendance_request_resolved',
+        {
+          action: 'approved',
+          requestId,
+          status: 'approved',
+          request: createdRequest,
+          message: `تم منح إذن مباشر (${ACTION_ARABIC_LABEL[actionType] || actionType}) لـ ${emp.name}`,
+        },
+        {
+          employeeIds: [emp.id],
+          roles: ['owner', 'manager', 'supervisor', 'security', 'cctv', 'hr'],
+          includeManagers: true,
+        }
+      );
+      await this.realtime.broadcastStoreUpdate('attendance_grant_permission');
+
+      return res.status(201).json({ ok: true, request: createdRequest, log: createdLog });
+    } catch (err: any) {
+      const status = typeof err?.getStatus === 'function' ? err.getStatus() : err?.status || 500;
+      return res.status(status).json({ error: err.message });
+    }
   }
 
   @Put(':id')

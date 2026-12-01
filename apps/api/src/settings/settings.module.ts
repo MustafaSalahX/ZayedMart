@@ -58,6 +58,8 @@ const VALID_AVATAR_PRESETS = new Set([
   'badge_store',
   'badge_warehouse',
   'badge_delivery',
+  'badge_chef',
+  'badge_support',
   'badge_star',
   'badge_bolt',
   'initials_gradient',
@@ -82,6 +84,8 @@ const ROLE_DISPLAY_ORDER = [
   'hall',
   'warehouse',
   'delivery',
+  'customer_service',
+  'chef',
   'kiosk',
 ];
 
