@@ -37,6 +37,7 @@ import {
   hasAnyPermission,
   resolveApiUrl,
   isDirectCloudToken,
+  updateMyPreferences,
 } from './lib/api.js';
 import { subscribeSyncState } from './lib/localDb.js';
 import { playSuccessChime } from './lib/audio.js';
@@ -272,6 +273,23 @@ export default function App() {
     });
   }, []);
 
+  const hydrateUserPreferences = useCallback(
+    (userId, serverPrefs) => {
+      if (!userId || hydratedPrefsUserRef.current === userId) return;
+      if (!serverPrefs || Object.keys(serverPrefs).length === 0) return;
+      hydratedPrefsUserRef.current = userId;
+      applyServerPrefs(serverPrefs);
+      if (Number(serverPrefs.themeSchemaVersion || 0) < 5) {
+        updateMyPreferences({
+          theme: 'zayed-fresh',
+          modePref: 'light',
+          themeSchemaVersion: 5,
+        }).catch(() => {});
+      }
+    },
+    [applyServerPrefs]
+  );
+
   const applyBootstrapSnapshot = useCallback(
     (snap) => {
       if (!snap) return;
@@ -289,19 +307,11 @@ export default function App() {
         const userId = snap.auth.user.id || '';
         const serverPrefs =
           snap.myProfile?.preferences || snap.auth.user?.preferences || null;
-        if (
-          userId &&
-          hydratedPrefsUserRef.current !== userId &&
-          serverPrefs &&
-          Object.keys(serverPrefs).length > 0
-        ) {
-          hydratedPrefsUserRef.current = userId;
-          applyServerPrefs(serverPrefs);
-        }
+        hydrateUserPreferences(userId, serverPrefs);
       }
       setOfflineQueueCount(getOfflineQueue().length);
     },
-    [applyServerPrefs]
+    [hydrateUserPreferences]
   );
 
   const loadData = useCallback(async () => {
@@ -943,8 +953,7 @@ export default function App() {
           onLoginSuccess={(session) => {
             setAuthSessionState(session);
             if (session.user?.preferences) {
-              hydratedPrefsUserRef.current = session.user.id || '';
-              applyServerPrefs(session.user.preferences);
+              hydrateUserPreferences(session.user.id || '', session.user.preferences);
             }
             setActiveTab(
               getPreferredAllowedTab(session.user?.role || '', session.permissions || [])
@@ -990,8 +999,7 @@ export default function App() {
               permissions: session.permissions || [],
             });
             if (session.user?.preferences) {
-              hydratedPrefsUserRef.current = session.user.id || '';
-              applyServerPrefs(session.user.preferences);
+              hydrateUserPreferences(session.user.id || '', session.user.preferences);
             }
             setActiveTab(
               getPreferredAllowedTab(session.user?.role || '', session.permissions || [])

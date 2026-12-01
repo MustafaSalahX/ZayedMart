@@ -80,6 +80,7 @@ export default function SettingsAppearanceSection({
         await updateMyPreferences({
           theme,
           modePref,
+          themeSchemaVersion: 5,
           fontFamily,
           fontScale,
           density,

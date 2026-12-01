@@ -56,6 +56,7 @@ import {
 } from './schema-v5';
 
 export const VALID_THEMES = new Set([
+  'zayed-fresh',
   'classic',
   'minimal',
   'liquid-glass',

@@ -74,6 +74,8 @@ const ROLE_DISPLAY_ORDER = [
   'owner',
   'manager',
   'supervisor',
+  'hr',
+  'accountant',
   'cashier',
   'cctv',
   'security',
@@ -134,11 +136,17 @@ function sanitizePreferencesPatch(
   const normalizedPatchTheme = normalizeServerTheme(patch.theme);
   if (normalizedPatchTheme) {
     next.theme = normalizedPatchTheme;
+    next.themeSchemaVersion = 5;
   }
 
   const rawMode = patch.modePref ?? patch.mode;
   if (typeof rawMode === 'string' && VALID_MODES.has(rawMode)) {
     next.modePref = rawMode;
+    next.themeSchemaVersion = 5;
+  }
+
+  if (Number(patch.themeSchemaVersion) >= 5) {
+    next.themeSchemaVersion = Number(patch.themeSchemaVersion);
   }
 
   if (typeof patch.fontFamily === 'string' && VALID_FONTS.has(patch.fontFamily)) {

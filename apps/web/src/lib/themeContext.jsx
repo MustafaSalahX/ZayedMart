@@ -24,7 +24,7 @@ import {
 const STORAGE_KEYS = {
   theme: 'zayed_theme_v1',
   themeExplicitV2: 'zayed_theme_explicit_v2',
-  migratedV5: 'zayed_fresh_light_migrated_v5',
+  migratedV5: 'zayed_fresh_light_migrated_v5_1',
   modePref: 'zayed_color_mode_v1',
   legacyDark: 'zayed_dark_mode',
   fontFamily: 'zayed_font_family_v2',
@@ -625,12 +625,13 @@ export function ThemeProvider({
     [updatePrefs]
   );
 
-  // Hydrate server-saved preferences while protecting the one-time v5 Light migration boot
+  // Hydrate server-saved preferences while protecting ZayedMart Fresh Light as default for legacy v4 accounts
   const applyServerPrefs = useCallback(
     (serverPrefs) => {
       if (!serverPrefs || typeof serverPrefs !== 'object') return;
       const patch = {};
-      if (!migratedThisBootRef.current) {
+      const hasV5Prefs = Number(serverPrefs.themeSchemaVersion || 0) >= 5;
+      if (!migratedThisBootRef.current && hasV5Prefs) {
         if (typeof serverPrefs.theme === 'string' && serverPrefs.theme.trim()) {
           patch.theme = normalizeThemeId(serverPrefs.theme.trim());
           markExplicitThemeV2();
@@ -638,6 +639,9 @@ export function ThemeProvider({
         if (serverPrefs.modePref !== undefined || serverPrefs.mode !== undefined) {
           patch.modePref = normalizeModePref(serverPrefs.modePref ?? serverPrefs.mode);
         }
+      } else if (!hasV5Prefs) {
+        patch.theme = 'zayed-fresh';
+        patch.modePref = 'light';
       }
       if (serverPrefs.fontFamily !== undefined) {
         patch.fontFamily = normalizeFontFamily(serverPrefs.fontFamily);

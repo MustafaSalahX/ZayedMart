@@ -1970,7 +1970,7 @@ describe('ZayedMart NestJS API + Global Walkie-Talkie + Zero-Conflict Sync E2E',
     // Owner fetches full role-accounts directory
     const dirRes = await api('/api/settings/role-accounts', 'GET', undefined, ownerToken);
     assert.equal(dirRes.status, 200);
-    assert.equal(dirRes.json.roles.length, 10);
+    assert.equal(dirRes.json.roles.length, 12);
     assert.ok(dirRes.json.accounts.length >= 5);
 
     // Owner sets default photo for 'cashier' role -> Cashier without custom photo inherits it!
@@ -2158,6 +2158,18 @@ describe('ZayedMart NestJS API + Global Walkie-Talkie + Zero-Conflict Sync E2E',
     assert.equal(healedCorruptBoot.status, 200);
     assert.equal(healedCorruptBoot.json.myProfile.preferences.theme, undefined);
     assert.equal(healedCorruptBoot.json.myProfile.preferences.modePref, 'light');
+
+    // v5 ZayedMart Fresh Light theme persists cleanly and stamps themeSchemaVersion: 5
+    const prefZayedFresh = await api(
+      '/api/profile/me/preferences',
+      'PUT',
+      { theme: 'zayed-fresh', modePref: 'light' },
+      cashier1Token
+    );
+    assert.equal(prefZayedFresh.status, 200);
+    assert.equal(prefZayedFresh.json.preferences.theme, 'zayed-fresh');
+    assert.equal(prefZayedFresh.json.preferences.modePref, 'light');
+    assert.equal(prefZayedFresh.json.preferences.themeSchemaVersion, 5);
 
     // Kiosk token is strictly blocked (403) from self-service profile & preferences mutations
     const kioskLock = await api('/api/auth/lock-to-kiosk', 'POST', {}, ownerToken);
