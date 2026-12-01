@@ -1970,7 +1970,9 @@ describe('ZayedMart NestJS API + Global Walkie-Talkie + Zero-Conflict Sync E2E',
     // Owner fetches full role-accounts directory
     const dirRes = await api('/api/settings/role-accounts', 'GET', undefined, ownerToken);
     assert.equal(dirRes.status, 200);
-    assert.equal(dirRes.json.roles.length, 12);
+    assert.equal(dirRes.json.roles.length, 14);
+    assert.ok(dirRes.json.roles.some((r) => r.id === 'chef'));
+    assert.ok(dirRes.json.roles.some((r) => r.id === 'customer_service'));
     assert.ok(dirRes.json.accounts.length >= 5);
 
     // Owner sets default photo for 'cashier' role -> Cashier without custom photo inherits it!
