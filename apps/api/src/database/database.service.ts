@@ -1892,8 +1892,17 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
         const now = new Date();
         const nowIso = now.toISOString();
-        const autoCloseReason =
-          'إغلاق تلقائي لانتهاء الشفت (+2 ساعة سماحية) — نسيان تسجيل الانصراف';
+        const graceMin = Math.max(
+          15,
+          Number(policy?.auto_checkout_grace_minutes ?? 120) || 120
+        );
+        const graceLabel =
+          graceMin === 120
+            ? '+2 ساعة'
+            : graceMin % 60 === 0
+            ? `+${graceMin / 60} ساعة`
+            : `+${graceMin} دقيقة`;
+        const autoCloseReason = `إغلاق تلقائي لانتهاء الشفت (${graceLabel} سماحية) — نسيان تسجيل الانصراف`;
         const closedShiftIds: string[] = [];
 
         for (const shift of openShifts) {
@@ -1908,18 +1917,177 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           const schedEndIso =
             shift.scheduled_end ||
             new Date(new Date(schedStartIso).getTime() + durMin * 60000).toISOString();
+          const graceMs = graceMin * 60_000;
+          const deadlineIso = new Date(
+            new Date(schedEndIso).getTime() + graceMs
+          ).toISOString();
+          const anchorInIso = shift.check_in_at || schedStartIso;
+
+          // 1) Reconcile if a real manual check_out already exists for this shift
+          const manualOut = this.schemaCaps.attendanceLogsV5
+            ? await this.queryOne<any>(
+                `SELECT * FROM attendance_logs
+                 WHERE employee_id = ?
+                   AND action_type = 'check_out'
+                   AND COALESCE(auto_closed, 0) = 0
+                   AND ((shift_id = ? AND ? <> '') OR (timestamp > ? AND timestamp <= ?))
+                 ORDER BY timestamp ASC LIMIT 1`,
+                [
+                  shift.employee_id,
+                  shift.id || '',
+                  shift.id || '',
+                  anchorInIso,
+                  deadlineIso,
+                ]
+              ).catch(() => null)
+            : await this.queryOne<any>(
+                `SELECT * FROM attendance_logs
+                 WHERE employee_id = ?
+                   AND action_type = 'check_out'
+                   AND COALESCE(recorded_by, '') NOT LIKE '%إغلاق تلقائي%'
+                   AND timestamp > ?
+                   AND timestamp <= ?
+                 ORDER BY timestamp ASC LIMIT 1`,
+                [shift.employee_id, anchorInIso, deadlineIso]
+              ).catch(() => null);
+
+          if (manualOut) {
+            const manualMetrics = computeShiftMetrics({
+              scheduledStartUtc: schedStartIso,
+              scheduledEndUtc: schedEndIso,
+              actualCheckInUtc: anchorInIso,
+              actualCheckOutUtc: manualOut.timestamp,
+              totalBreakMinutes: Number(shift.total_break_minutes || 0),
+              autoClosed: false,
+              policy,
+            });
+            await this.execute(
+              `UPDATE attendance_shifts
+               SET check_out_at = ?,
+                   check_out_log_id = ?,
+                   status = 'closed',
+                   punctuality_status = ?,
+                   late_minutes = ?,
+                   early_arrival_minutes = ?,
+                   early_leave_minutes = ?,
+                   overtime_minutes = ?,
+                   net_worked_minutes = ?,
+                   auto_closed = 0,
+                   auto_close_reason = '',
+                   needs_hr_review = 0,
+                   updated_at = ?
+               WHERE id = ? AND status IN ('open', 'on_break')`,
+              [
+                manualOut.timestamp,
+                manualOut.id || '',
+                manualMetrics.punctualityStatus,
+                shift.late_minutes ?? manualMetrics.lateMinutes,
+                shift.early_arrival_minutes ?? manualMetrics.earlyArrivalMinutes,
+                manualMetrics.earlyLeaveMinutes,
+                manualMetrics.overtimeMinutes,
+                manualMetrics.netWorkedMinutes,
+                nowIso,
+                shift.id,
+              ]
+            );
+            continue;
+          }
+
+          // 2) Idempotency guard: if an auto_checkout log already exists for this shift, repair row only
+          const existingAutoOut = this.schemaCaps.attendanceLogsV5
+            ? await this.queryOne<any>(
+                `SELECT id, timestamp FROM attendance_logs
+                 WHERE employee_id = ? AND shift_id = ? AND action_type = 'check_out'
+                 ORDER BY timestamp ASC LIMIT 1`,
+                [shift.employee_id, shift.id]
+              ).catch(() => null)
+            : await this.queryOne<any>(
+                `SELECT id, timestamp FROM attendance_logs
+                 WHERE employee_id = ?
+                   AND action_type = 'check_out'
+                   AND COALESCE(recorded_by, '') LIKE '%إغلاق تلقائي%'
+                   AND date_key = ?
+                 ORDER BY timestamp ASC LIMIT 1`,
+                [shift.employee_id, shift.shift_date_key || getZonedParts(new Date(schedEndIso), DEFAULT_TIMEZONE).dateKey]
+              ).catch(() => null);
 
           const metrics = computeShiftMetrics({
             scheduledStartUtc: schedStartIso,
             scheduledEndUtc: schedEndIso,
-            actualCheckInUtc: shift.check_in_at || schedStartIso,
+            actualCheckInUtc: anchorInIso,
             actualCheckOutUtc: schedEndIso,
             totalBreakMinutes: Number(shift.total_break_minutes || 0),
             autoClosed: true,
             policy,
           });
 
+          if (existingAutoOut) {
+            await this.execute(
+              `UPDATE attendance_shifts
+               SET check_out_at = ?,
+                   check_out_log_id = ?,
+                   status = 'auto_closed',
+                   punctuality_status = 'auto_closed',
+                   late_minutes = ?,
+                   early_arrival_minutes = ?,
+                   early_leave_minutes = ?,
+                   overtime_minutes = 0,
+                   net_worked_minutes = ?,
+                   auto_closed = 1,
+                   auto_close_reason = ?,
+                   needs_hr_review = 1,
+                   updated_at = ?
+               WHERE id = ? AND status IN ('open', 'on_break')`,
+              [
+                existingAutoOut.timestamp || schedEndIso,
+                existingAutoOut.id,
+                metrics.lateMinutes,
+                metrics.earlyArrivalMinutes,
+                metrics.earlyLeaveMinutes,
+                metrics.netWorkedMinutes,
+                autoCloseReason,
+                nowIso,
+                shift.id,
+              ]
+            );
+            continue;
+          }
+
+          // 3) Atomically claim this open shift BEFORE inserting any attendance_logs row
           const checkOutLogId = crypto.randomUUID();
+          const claimRes = await this.execute(
+            `UPDATE attendance_shifts
+             SET check_out_at = ?,
+                 check_out_log_id = ?,
+                 status = 'auto_closed',
+                 punctuality_status = 'auto_closed',
+                 late_minutes = ?,
+                 early_arrival_minutes = ?,
+                 early_leave_minutes = ?,
+                 overtime_minutes = 0,
+                 net_worked_minutes = ?,
+                 auto_closed = 1,
+                 auto_close_reason = ?,
+                 needs_hr_review = 1,
+                 updated_at = ?
+             WHERE id = ? AND status IN ('open', 'on_break')`,
+            [
+              schedEndIso,
+              checkOutLogId,
+              metrics.lateMinutes,
+              metrics.earlyArrivalMinutes,
+              metrics.earlyLeaveMinutes,
+              metrics.netWorkedMinutes,
+              autoCloseReason,
+              nowIso,
+              shift.id,
+            ]
+          );
+
+          if (!claimRes || Number(claimRes.changes || 0) === 0) {
+            continue;
+          }
+
           const outParts = getZonedParts(new Date(schedEndIso), DEFAULT_TIMEZONE);
           const shiftBranch = String(shift.branch_id || cleanBranch || V5_DEFAULT_BRANCH_ID);
 
@@ -1983,35 +2151,6 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
               ]
             );
           }
-
-          await this.execute(
-            `UPDATE attendance_shifts
-             SET check_out_at = ?,
-                 check_out_log_id = ?,
-                 status = 'auto_closed',
-                 punctuality_status = 'auto_closed',
-                 late_minutes = ?,
-                 early_arrival_minutes = ?,
-                 early_leave_minutes = ?,
-                 overtime_minutes = 0,
-                 net_worked_minutes = ?,
-                 auto_closed = 1,
-                 auto_close_reason = ?,
-                 needs_hr_review = 1,
-                 updated_at = ?
-             WHERE id = ? AND status IN ('open', 'on_break')`,
-            [
-              schedEndIso,
-              checkOutLogId,
-              metrics.lateMinutes,
-              metrics.earlyArrivalMinutes,
-              metrics.earlyLeaveMinutes,
-              metrics.netWorkedMinutes,
-              autoCloseReason,
-              nowIso,
-              shift.id,
-            ]
-          );
 
           await this.recordAuditLog({
             userId: 'system',

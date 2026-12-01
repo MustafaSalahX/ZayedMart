@@ -1415,4 +1415,85 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     assert.equal(samiPay.basePay, 750);
     assert.ok(samiPay.overtimeHours >= 2);
   });
+
+  it('13. sweepOverdueOpenShifts never auto-closes a shift that already has a manual check_out and never inserts duplicate auto_checkout logs', async () => {
+    const yestKey = shiftDateKeyDays(getCairoDateKey(), -1);
+    const schedStartIso = zonedWallTimeToUtcDate(yestKey, '08:00', DEFAULT_TIMEZONE).toISOString();
+    const schedEndIso = zonedWallTimeToUtcDate(yestKey, '16:00', DEFAULT_TIMEZONE).toISOString();
+    const manualOutIso = zonedWallTimeToUtcDate(yestKey, '15:50', DEFAULT_TIMEZONE).toISOString();
+
+    const staleShiftId = crypto.randomUUID();
+    const staleCheckInId = crypto.randomUUID();
+    const staleManualOutId = crypto.randomUUID();
+    const forgottenShiftId = crypto.randomUUID();
+    const forgottenCheckInId = crypto.randomUUID();
+
+    const rawDb = new DatabaseSync(dbPath);
+    try {
+      const insShift = rawDb.prepare(
+        `INSERT INTO attendance_shifts (
+          id, branch_id, employee_id, employee_name, department, shift_date_key, shift_mode,
+          scheduled_start, scheduled_end, scheduled_duration_minutes, check_in_at, check_out_at,
+          status, punctuality_status, late_minutes, early_arrival_minutes, early_leave_minutes,
+          overtime_minutes, total_break_minutes, net_worked_minutes, auto_closed, auto_close_reason,
+          needs_hr_review, check_in_log_id, check_out_log_id, created_at, updated_at
+        ) VALUES (?, 'main', ?, ?, 'منسقي ممرات', ?, 'standard', ?, ?, 480, ?, '', 'open', 'on_time', 0, 0, 0, 0, 0, 0, 0, '', 0, ?, '', ?, ?)`
+      );
+      const insLog = rawDb.prepare(
+        `INSERT INTO attendance_logs (
+          id, employee_id, employee_name, department, action_type, timestamp, date_key, shift_date_key,
+          late_minutes, allowed_break_minutes, break_duration_minutes, break_reason,
+          note, proof_url, recorded_by, verified_by_cctv, verified_at,
+          verified_by, cctv_status, cctv_observed_time, cctv_note,
+          branch_id, shift_id, source, request_id, auto_closed, synced
+        ) VALUES (?, ?, ?, 'منسقي ممرات', ?, ?, ?, ?, 0, 0, 0, '', '', '', ?, 1, ?, ?, 'confirmed', '', '', 'main', ?, 'direct', '', 0, 1)`
+      );
+
+      // Case A: Stale 'open' overdue shift on absenceEmpBId that ALREADY has a manual check_out log
+      insLog.run(staleCheckInId, absenceEmpBId, 'زياد غياب ثاني', 'check_in', schedStartIso, yestKey, yestKey, 'الأمن', schedStartIso, 'الأمن', staleShiftId);
+      insLog.run(staleManualOutId, absenceEmpBId, 'زياد غياب ثاني', 'check_out', manualOutIso, yestKey, yestKey, 'زايد (الأدمن)', manualOutIso, 'زايد (الأدمن)', staleShiftId);
+      insShift.run(staleShiftId, absenceEmpBId, 'زياد غياب ثاني', yestKey, schedStartIso, schedEndIso, schedStartIso, staleCheckInId, schedStartIso, schedStartIso);
+
+      // Case B: Truly forgotten overdue 'open' shift on absenceEmpCId with NO check_out log
+      insLog.run(forgottenCheckInId, absenceEmpCId, 'طارق غياب ثالث', 'check_in', schedStartIso, yestKey, yestKey, 'الأمن', schedStartIso, 'الأمن', forgottenShiftId);
+      insShift.run(forgottenShiftId, absenceEmpCId, 'طارق غياب ثالث', yestKey, schedStartIso, schedEndIso, schedStartIso, forgottenCheckInId, schedStartIso, schedStartIso);
+    } finally {
+      rawDb.close();
+    }
+
+    // Call sweep twice (should auto-close Case B once and reconcile Case A to 'closed' with 0 auto_closed logs)
+    const sweep1 = await api('/api/attendance/sweep-auto-checkout', 'POST', { branch_id: 'main' }, hrToken);
+    assert.equal(sweep1.status, 200);
+    const sweep2 = await api('/api/attendance/sweep-auto-checkout', 'POST', { branch_id: 'main' }, hrToken);
+    assert.equal(sweep2.status, 200);
+    assert.equal(sweep2.json.closedShiftIds.includes(forgottenShiftId), false);
+
+    const verifyDb = new DatabaseSync(dbPath);
+    let staleShift;
+    let forgottenShift;
+    let staleAutoLogs = [];
+    let forgottenAutoLogs = [];
+    try {
+      staleShift = verifyDb.prepare('SELECT * FROM attendance_shifts WHERE id = ?').get(staleShiftId);
+      forgottenShift = verifyDb.prepare('SELECT * FROM attendance_shifts WHERE id = ?').get(forgottenShiftId);
+      staleAutoLogs = verifyDb
+        .prepare("SELECT * FROM attendance_logs WHERE shift_id = ? AND action_type = 'check_out' AND auto_closed = 1")
+        .all(staleShiftId);
+      forgottenAutoLogs = verifyDb
+        .prepare("SELECT * FROM attendance_logs WHERE shift_id = ? AND action_type = 'check_out' AND auto_closed = 1")
+        .all(forgottenShiftId);
+    } finally {
+      verifyDb.close();
+    }
+
+    assert.equal(staleShift.status, 'closed');
+    assert.equal(staleShift.auto_closed, 0);
+    assert.equal(staleShift.needs_hr_review, 0);
+    assert.equal(staleShift.check_out_log_id, staleManualOutId);
+    assert.equal(staleAutoLogs.length, 0);
+
+    assert.equal(forgottenShift.status, 'auto_closed');
+    assert.equal(forgottenShift.auto_closed, 1);
+    assert.equal(forgottenAutoLogs.length, 1);
+  });
 });
