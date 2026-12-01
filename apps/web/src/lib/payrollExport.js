@@ -256,13 +256,10 @@ const SHARED_PRINT_CSS = `
 
 /**
  * 1) Export HR Attendance Matrix to Excel (.xlsx with CSV fallback)
+ * Supports 1-6 month ranges, daysExcusedAbsence, and optional Monthly Breakdown worksheet.
  */
-export async function exportHrAttendanceExcel(rows = [], meta = {}) {
+function buildHrExportData(rows = [], meta = {}) {
   const safeRows = Array.isArray(rows) ? rows : [];
-  const from = meta.from || '';
-  const to = meta.to || '';
-  const storeName = meta.storeName || 'زايد مارت';
-  const branchName = meta.branchName || 'الفرع الرئيسي';
   const kpis = meta.kpis || {};
 
   const headers = [
@@ -273,6 +270,7 @@ export async function exportHrAttendanceExcel(rows = [], meta = {}) {
     'مواعيد الشفت',
     'أيام الحضور',
     'أيام الغياب',
+    'غياب بعذر',
     'أيام الإجازة',
     'حضور في الموعد',
     'حضور مبكر (د)',
@@ -292,6 +290,7 @@ export async function exportHrAttendanceExcel(rows = [], meta = {}) {
     `${emp.shift_start || '08:00'} - ${emp.shift_end || '20:00'}`,
     Number(emp.daysPresent || 0),
     Number(emp.daysAbsent || 0),
+    Number(emp.daysExcusedAbsence || 0),
     Number(emp.daysScheduledOff || 0),
     Number(emp.daysOnTime || 0),
     Number(emp.totalEarlyArrivalMinutes || 0),
@@ -311,6 +310,7 @@ export async function exportHrAttendanceExcel(rows = [], meta = {}) {
     '—',
     safeRows.reduce((acc, e) => acc + Number(e.daysPresent || 0), 0),
     safeRows.reduce((acc, e) => acc + Number(e.daysAbsent || 0), 0),
+    safeRows.reduce((acc, e) => acc + Number(e.daysExcusedAbsence || 0), 0),
     safeRows.reduce((acc, e) => acc + Number(e.daysScheduledOff || 0), 0),
     safeRows.reduce((acc, e) => acc + Number(e.daysOnTime || 0), 0),
     safeRows.reduce((acc, e) => acc + Number(e.totalEarlyArrivalMinutes || 0), 0),
@@ -322,7 +322,80 @@ export async function exportHrAttendanceExcel(rows = [], meta = {}) {
     `مستحق: ${safeRows.filter((e) => e.bonusEligible).length}`,
   ];
 
+  const breakdownRows = [];
+  for (const emp of safeRows) {
+    const breakdown = Array.isArray(emp.monthlyBreakdown) ? emp.monthlyBreakdown : [];
+    if (breakdown.length <= 1) continue;
+    for (const m of breakdown) {
+      const netHours =
+        m.totalNetHours !== undefined
+          ? round2(m.totalNetHours)
+          : round2(Number(m.totalNetMinutes || 0) / 60);
+      const otHours =
+        m.totalOvertimeHours !== undefined
+          ? round2(m.totalOvertimeHours)
+          : round2(Number(m.totalOvertimeMinutes || 0) / 60);
+      breakdownRows.push([
+        emp.emp_code || '—',
+        emp.name || '—',
+        emp.department || '—',
+        m.labelAr || m.monthKey || '—',
+        Number(m.daysPresent || 0),
+        Number(m.daysLate || 0),
+        Number(m.daysAbsent || 0),
+        Number(m.daysExcusedAbsence || 0),
+        netHours,
+        otHours,
+        Number(m.totalLateMinutes || 0),
+        Number(m.punctualityScore ?? 100),
+      ]);
+    }
+  }
+
+  return { safeRows, headers, dataRows, summaryRow, breakdownRows };
+}
+
+export function exportHrAttendanceCsv(rows = [], meta = {}) {
+  const from = meta.from || '';
+  const to = meta.to || '';
+  const { headers, dataRows, summaryRow, breakdownRows } = buildHrExportData(rows, meta);
   const fileSlug = from && to ? `${from}_الى_${to}` : new Date().toISOString().slice(0, 10);
+
+  const csvRows = [...dataRows, summaryRow];
+  if (breakdownRows.length > 0) {
+    csvRows.push([]);
+    csvRows.push([
+      'تفصيل الشهور',
+      'الموظف',
+      'القسم',
+      'الشهر',
+      'أيام الحضور',
+      'أيام التأخير',
+      'أيام الغياب',
+      'غياب بعذر',
+      'صافي الساعات',
+      'ساعات الإضافي',
+      'التأخير (د)',
+      'نسبة الالتزام %',
+    ]);
+    csvRows.push(...breakdownRows);
+  }
+
+  downloadExcelCsv(`تقرير_التزام_HR_${fileSlug}.csv`, headers, csvRows);
+  return true;
+}
+
+export async function exportHrAttendanceExcel(rows = [], meta = {}) {
+  const from = meta.from || '';
+  const to = meta.to || '';
+  const periodLabel = meta.periodLabel || '';
+  const storeName = meta.storeName || 'زايد مارت';
+  const branchName = meta.branchName || 'الفرع الرئيسي';
+  const kpis = meta.kpis || {};
+  const { safeRows, headers, dataRows, summaryRow, breakdownRows } = buildHrExportData(rows, meta);
+
+  const fileSlug = from && to ? `${from}_الى_${to}` : new Date().toISOString().slice(0, 10);
+  const periodDisplay = periodLabel ? `${periodLabel} (${from || '—'} إلى ${to || '—'})` : `${from || '—'} إلى ${to || '—'}`;
 
   try {
     const ExcelJS = await loadExcelJS();
@@ -334,17 +407,42 @@ export async function exportHrAttendanceExcel(rows = [], meta = {}) {
     buildStyledWorksheet(workbook, {
       name: 'التزام الموظفين HR',
       title: `تقرير الحضور والالتزام (HR) — ${storeName} (${branchName})`,
-      subtitle: `الفترة: ${from || '—'} إلى ${to || '—'} | نسبة الالتزام: ${kpis.complianceRate ?? 100}% | مستحقو البونص: ${safeRows.filter((e) => e.bonusEligible).length}`,
+      subtitle: `الفترة: ${periodDisplay} | نسبة الالتزام: ${kpis.complianceRate ?? 100}% | مستحقو البونص: ${safeRows.filter((e) => e.bonusEligible).length}`,
       headers,
       rows: dataRows,
-      statusColIndexes: [15],
+      statusColIndexes: [16],
       summaryRow,
       usedNames,
     });
 
+    if (breakdownRows.length > 0) {
+      buildStyledWorksheet(workbook, {
+        name: 'تفصيل الشهور',
+        title: `التفصيل الشهري للحضور — ${storeName} (${branchName})`,
+        subtitle: `الفترة: ${periodDisplay} | عدد السجلات الشهرية: ${breakdownRows.length}`,
+        headers: [
+          'الكود',
+          'الموظف',
+          'القسم',
+          'الشهر',
+          'أيام الحضور',
+          'أيام التأخير',
+          'أيام الغياب',
+          'غياب بعذر',
+          'صافي الساعات',
+          'ساعات الإضافي',
+          'إجمالي التأخير (د)',
+          'نسبة الالتزام %',
+        ],
+        rows: breakdownRows,
+        statusColIndexes: [],
+        usedNames,
+      });
+    }
+
     return await saveWorkbookXlsx(workbook, `تقرير_التزام_HR_${fileSlug}.xlsx`);
   } catch {
-    downloadExcelCsv(`تقرير_التزام_HR_${fileSlug}.csv`, headers, [...dataRows, summaryRow]);
+    exportHrAttendanceCsv(rows, meta);
     return null;
   }
 }
@@ -769,14 +867,21 @@ export function printSinglePayslipPdf(row, meta = {}) {
 
 /**
  * Print HR Attendance Matrix as Clean RTL PDF
+ * Supports 1-6 month ranges, daysExcusedAbsence, periodLabel, and Monthly Breakdown section.
  */
 export function printHrAttendancePdf(rows = [], meta = {}) {
   const safeRows = Array.isArray(rows) ? rows : [];
   const from = meta.from || '';
   const to = meta.to || '';
+  const periodLabel = meta.periodLabel || '';
   const storeName = meta.storeName || 'زايد مارت';
   const branchName = meta.branchName || 'الفرع الرئيسي';
   const kpis = meta.kpis || {};
+  const { breakdownRows } = buildHrExportData(safeRows, meta);
+
+  const periodText = periodLabel
+    ? `${escapeHtml(periodLabel)} (<span class="num-ltr">${escapeHtml(from)} -> ${escapeHtml(to)}</span>)`
+    : `<span class="num-ltr">${escapeHtml(from)} -> ${escapeHtml(to)}</span>`;
 
   const bodyHtml =
     safeRows.length > 0
@@ -787,7 +892,7 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
             <td class="num-ltr">${idx + 1}</td>
             <td><strong>${escapeHtml(emp.name || '—')}</strong><div style="font-size:10px;color:#526058;">${escapeHtml(emp.department || '—')}</div></td>
             <td>${escapeHtml(formatShiftModeLabel(emp))}</td>
-            <td class="num-ltr">${Number(emp.daysPresent || 0)} / ${Number(emp.daysAbsent || 0)} / ${Number(emp.daysScheduledOff || 0)}</td>
+            <td class="num-ltr">${Number(emp.daysPresent || 0)} / ${Number(emp.daysAbsent || 0)} / ${Number(emp.daysExcusedAbsence || 0)} / ${Number(emp.daysScheduledOff || 0)}</td>
             <td class="num-ltr">${Number(emp.daysOnTime || 0)}</td>
             <td class="num-ltr">${Number(emp.totalEarlyArrivalMinutes || 0)} د</td>
             <td class="num-ltr">${formatNum(emp.totalNetHours || 0, 1)} س</td>
@@ -799,6 +904,53 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
           )
           .join('')
       : `<tr><td colspan="11" style="text-align:center;padding:18px;color:#526058;">لا توجد سجلات حضور في هذه الفترة</td></tr>`;
+
+  const breakdownHtml =
+    breakdownRows.length > 0
+      ? `
+      <div style="margin-top:20px;page-break-inside:auto;">
+        <h2 style="font-size:15px;color:#11442B;margin:0 0 8px 0;">التفصيل الشهري للحضور خلال الفترة</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>الكود</th>
+              <th>الموظف</th>
+              <th>القسم</th>
+              <th>الشهر</th>
+              <th>حضور</th>
+              <th>تأخير (أيام)</th>
+              <th>غياب</th>
+              <th>بعذر</th>
+              <th>صافي الساعات</th>
+              <th>الإضافي</th>
+              <th>التأخير (د)</th>
+              <th>الالتزام</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${breakdownRows
+              .map(
+                (r) => `
+              <tr>
+                <td class="num-ltr">${escapeHtml(r[0])}</td>
+                <td><strong>${escapeHtml(r[1])}</strong></td>
+                <td>${escapeHtml(r[2])}</td>
+                <td>${escapeHtml(r[3])}</td>
+                <td class="num-ltr">${r[4]}</td>
+                <td class="num-ltr">${r[5]}</td>
+                <td class="num-ltr">${r[6]}</td>
+                <td class="num-ltr">${r[7]}</td>
+                <td class="num-ltr">${formatNum(r[8], 1)} س</td>
+                <td class="num-ltr">${formatNum(r[9], 1)} س</td>
+                <td class="num-ltr">${r[10]} د</td>
+                <td class="num-ltr">${r[11]}%</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>`
+      : '';
 
   const html = `<!DOCTYPE html>
 <html dir="rtl" lang="ar">
@@ -817,7 +969,7 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
   <div class="doc-header">
     <div>
       <h1 class="doc-title">تقرير الموارد البشرية للحضور والالتزام — ${escapeHtml(storeName)}</h1>
-      <p class="doc-sub">الفرع: ${escapeHtml(branchName)} | الفترة: <span class="num-ltr">${escapeHtml(from)} -> ${escapeHtml(to)}</span></p>
+      <p class="doc-sub">الفرع: ${escapeHtml(branchName)} | الفترة: ${periodText}</p>
     </div>
     <div class="doc-meta">
       <div>تاريخ الطباعة: <span class="num-ltr">${escapeHtml(new Date().toLocaleDateString('en-CA'))}</span></div>
@@ -828,7 +980,7 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
     <div class="kpi-box"><div class="kpi-label">نسبة الالتزام</div><div class="kpi-val num-ltr">${Number(kpis.complianceRate ?? 100)}%</div></div>
     <div class="kpi-box"><div class="kpi-label">إجمالي ساعات العمل</div><div class="kpi-val num-ltr">${formatNum(kpis.totalWorkedHours || 0, 1)} س</div></div>
     <div class="kpi-box"><div class="kpi-label">ساعات الإضافي</div><div class="kpi-val num-ltr">${formatNum(kpis.totalOvertimeHours || 0, 1)} س</div></div>
-    <div class="kpi-box"><div class="kpi-label">تنبيهات الإغلاق</div><div class="kpi-val num-ltr">${Number(kpis.pendingAutoClosedCount || 0)}</div></div>
+    <div class="kpi-box"><div class="kpi-label">الغياب / بعذر</div><div class="kpi-val num-ltr">${Number(kpis.totalAbsentDays || 0)} / ${Number(kpis.totalExcusedDays || 0)}</div></div>
     <div class="kpi-box"><div class="kpi-label">إجمالي التأخير</div><div class="kpi-val num-ltr">${Number(kpis.totalLateMinutes || 0)} د</div></div>
   </div>
   <table>
@@ -837,7 +989,7 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
         <th>#</th>
         <th>الموظف</th>
         <th>نظام الشفت</th>
-        <th>حضور / غياب / إجازة</th>
+        <th>حضور / غياب / بعذر / إجازة</th>
         <th>أيام بالموعد</th>
         <th>حضور مبكر</th>
         <th>ساعات العمل</th>
@@ -849,11 +1001,14 @@ export function printHrAttendancePdf(rows = [], meta = {}) {
     </thead>
     <tbody>${bodyHtml}</tbody>
   </table>
+  ${breakdownHtml}
 </body>
 </html>`;
 
   return openRtlPrintDocument(`تقرير_HR_${from}_${to}`, html, `تقرير_HR_${from}_${to}.html`);
 }
+
+export const printHrAttendanceReport = printHrAttendancePdf;
 
 /**
  * 5) Build Clean Zero-Emoji WhatsApp HR Summary
@@ -863,6 +1018,7 @@ export function buildHrWhatsAppSummary(summary = {}, meta = {}) {
   const branchName = meta.branchName || 'الفرع الرئيسي';
   const from = summary.from || meta.from || '';
   const to = summary.to || meta.to || '';
+  const periodLabel = summary.periodLabel || meta.periodLabel || '';
   const kpis = summary.kpis || meta.kpis || {};
   const employees = Array.isArray(summary.employees)
     ? summary.employees
@@ -872,19 +1028,26 @@ export function buildHrWhatsAppSummary(summary = {}, meta = {}) {
 
   const bonusList = employees.filter((e) => e.bonusEligible);
   const reviewList = employees.filter((e) => Number(e.pendingReviewCount || 0) > 0);
+  const totalAbsentDays = kpis.totalAbsentDays ?? employees.reduce((acc, e) => acc + Number(e.daysAbsent || 0), 0);
+  const totalExcusedDays = kpis.totalExcusedDays ?? employees.reduce((acc, e) => acc + Number(e.daysExcusedAbsence || 0), 0);
   const topLate = [...employees]
     .filter((e) => Number(e.totalLateMinutes || 0) > 0)
     .sort((a, b) => Number(b.totalLateMinutes || 0) - Number(a.totalLateMinutes || 0))
     .slice(0, 5);
 
+  const periodStr = periodLabel
+    ? `${periodLabel} (${from || '—'} إلى ${to || '—'})`
+    : `${from || '—'} إلى ${to || '—'}`;
+
   const lines = [
     `*ملخص الموارد البشرية (HR) — ${storeName} (${branchName})*`,
-    `الفترة: ${from || '—'} إلى ${to || '—'}`,
+    `الفترة: ${periodStr}`,
     `--------------------------------`,
     `*مؤشرات الأداء:*`,
     `- نسبة الالتزام العامة: ${kpis.complianceRate ?? 100}%`,
     `- إجمالي ساعات العمل: ${round2(kpis.totalWorkedHours || 0)} ساعة`,
     `- ساعات الإضافي: ${round2(kpis.totalOvertimeHours || 0)} ساعة`,
+    `- الغياب / الإجازات بعذر: ${totalAbsentDays} غياب · ${totalExcusedDays} بعذر`,
     `- مستحقو بونص الانتظام: ${bonusList.length} من أصل ${employees.length} موظف`,
     `- ورديات تحتاج مراجعة الإغلاق التلقائي: ${kpis.pendingAutoClosedCount ?? 0}`,
     `- إجمالي دقائق التأخير: ${kpis.totalLateMinutes ?? 0} دقيقة`,
