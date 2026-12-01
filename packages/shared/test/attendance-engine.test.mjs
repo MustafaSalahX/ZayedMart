@@ -22,6 +22,14 @@ const {
   computeShiftMetrics,
   isShiftOverdueForAutoCheckout,
   computeMonthlyEmployeeSummary,
+  computeMultiMonthBreakdown,
+  ROLES_METADATA,
+  ROLE_DEFAULT_COLORS,
+  ALL_PERMISSIONS,
+  PERMISSION_CATALOG,
+  DEFAULT_ROLE_PERMISSIONS,
+  ATTENDANCE_AUTHORIZED_ROLES,
+  inferDefaultRoleFromDepartment,
   getLocalDateKey,
   getLocalTimeHMS,
   getPreviousDateKey,
@@ -401,5 +409,164 @@ test('CJS build exports all attendance-engine and utils symbols cleanly', async 
   assert.equal(typeof cjs.computeShiftMetrics, 'function');
   assert.equal(typeof cjs.isShiftOverdueForAutoCheckout, 'function');
   assert.equal(typeof cjs.computeMonthlyEmployeeSummary, 'function');
+  assert.equal(typeof cjs.computeMultiMonthBreakdown, 'function');
+  assert.equal(typeof cjs.inferDefaultRoleFromDepartment, 'function');
   assert.equal(cjs.computeShiftDurationHours('08:00', '08:00'), 24);
+});
+
+test('RBAC metadata includes 14 roles with chef & customer_service and authority mark_absent permissions', () => {
+  assert.equal(Object.keys(ROLES_METADATA).length, 14);
+  assert.equal(ROLES_METADATA.customer_service?.id, 'customer_service');
+  assert.equal(ROLES_METADATA.customer_service?.icon, 'support_agent');
+  assert.equal(ROLES_METADATA.customer_service?.color, '#0284C7');
+  assert.equal(ROLES_METADATA.chef?.id, 'chef');
+  assert.equal(ROLES_METADATA.chef?.icon, 'skillet');
+  assert.equal(ROLES_METADATA.chef?.color, '#EA580C');
+  assert.equal(ROLE_DEFAULT_COLORS.customer_service, '#0284C7');
+  assert.equal(ROLE_DEFAULT_COLORS.chef, '#EA580C');
+
+  const permIds = new Set(ALL_PERMISSIONS.map((p) => p.id));
+  assert.equal(PERMISSION_CATALOG.length, ALL_PERMISSIONS.length);
+  for (const requiredPerm of [
+    'attendance:mark_absent',
+    'chef:read',
+    'chef:write',
+    'cs:read',
+    'cs:write',
+  ]) {
+    assert.ok(permIds.has(requiredPerm), `Missing permission ${requiredPerm}`);
+  }
+
+  for (const authRole of ATTENDANCE_AUTHORIZED_ROLES) {
+    const perms = DEFAULT_ROLE_PERMISSIONS[authRole] || [];
+    assert.ok(perms.includes('attendance:read'), `${authRole} missing attendance:read`);
+    assert.ok(perms.includes('attendance:write'), `${authRole} missing attendance:write`);
+    assert.ok(perms.includes('attendance:mark_absent'), `${authRole} missing attendance:mark_absent`);
+    assert.ok(
+      perms.includes('attendance:requests_approve'),
+      `${authRole} missing attendance:requests_approve`
+    );
+  }
+
+  for (const adminRole of ['owner', 'manager', 'supervisor']) {
+    const perms = DEFAULT_ROLE_PERMISSIONS[adminRole] || [];
+    for (const p of ['chef:read', 'chef:write', 'cs:read', 'cs:write']) {
+      assert.ok(perms.includes(p), `${adminRole} missing ${p}`);
+    }
+  }
+
+  const csPerms = DEFAULT_ROLE_PERMISSIONS.customer_service || [];
+  assert.ok(csPerms.includes('cs:read'));
+  assert.ok(csPerms.includes('cs:write'));
+  assert.ok(csPerms.includes('chef:read'));
+  assert.ok(!csPerms.includes('chef:write'));
+
+  const chefPerms = DEFAULT_ROLE_PERMISSIONS.chef || [];
+  assert.ok(chefPerms.includes('chef:read'));
+  assert.ok(chefPerms.includes('chef:write'));
+  assert.ok(!chefPerms.includes('cs:write'));
+
+  for (const dept of ['خدمة العملاء', 'خدمة عملاء', 'العملاء']) {
+    assert.equal(inferDefaultRoleFromDepartment(dept), 'customer_service');
+  }
+  for (const dept of ['الشيف', 'شيف', 'المطبخ', 'مطبخ', 'المطبخ والشيفات', 'مخبز', 'جزارة', 'أجبان']) {
+    assert.equal(inferDefaultRoleFromDepartment(dept), 'chef');
+  }
+});
+
+test('computeMonthlyEmployeeSummary handles explicitAbsences (excused vs unexcused, today, cancelled)', () => {
+  const summary = computeMonthlyEmployeeSummary({
+    employee: { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    shifts: [
+      {
+        shift_date_key: '2026-05-01',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 720,
+      },
+      {
+        // Shift exists on 2026-05-02 -> explicit absence on same day must not override shift
+        shift_date_key: '2026-05-02',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 720,
+      },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-05-01',
+    toDateKey: '2026-05-06',
+    todayDateKey: '2026-05-05', // May 5 is today, May 6 is upcoming
+    explicitAbsences: [
+      { date_key: '2026-05-02', absence_type: 'unexcused', status: 'active' },
+      { date_key: '2026-05-03', absence_type: 'excused', reason: 'إذن رسمي', status: 'active' },
+      { date_key: '2026-05-04', absence_type: 'sick', reason: 'إجازة مرضية', status: 'active' },
+      { date_key: '2026-05-05', absence_type: 'unexcused', reason: 'تغييب اليوم', status: 'active' },
+      { date_key: '2026-05-06', absence_type: 'unexcused', reason: 'ملغى', status: 'cancelled' },
+    ],
+  });
+
+  assert.equal(summary.daysPresent, 2);
+  assert.equal(summary.daysExcusedAbsence, 2); // May 3 (excused) + May 4 (sick)
+  assert.equal(summary.daysAbsent, 1); // May 5 (today!) unexcused counted immediately
+  assert.equal(summary.explicitAbsenceCount, 3); // May 3, 4, 5 (May 2 had shift, May 6 cancelled)
+  assert.equal(summary.days.find((d) => d.dateKey === '2026-05-03')?.status, 'excused_absence');
+  assert.equal(summary.days.find((d) => d.dateKey === '2026-05-04')?.status, 'excused_absence');
+  assert.equal(summary.days.find((d) => d.dateKey === '2026-05-05')?.status, 'absent');
+  assert.equal(summary.days.find((d) => d.dateKey === '2026-05-06')?.status, 'upcoming');
+  assert.equal(summary.punctualityScore, 67); // 2 present / (2 present + 1 unexcused absent) = 66.67 -> 67
+});
+
+test('computeMultiMonthBreakdown iterates all overlapping months across 6 months', () => {
+  const result = computeMultiMonthBreakdown({
+    employee: { shift_start: '08:00', shift_end: '20:00', shift_mode: 'standard' },
+    shifts: [
+      {
+        shift_date_key: '2026-01-20',
+        punctuality_status: 'on_time',
+        net_worked_minutes: 700,
+        overtime_minutes: 15,
+      },
+      {
+        shift_date_key: '2026-03-10',
+        punctuality_status: 'late',
+        late_minutes: 25,
+        net_worked_minutes: 680,
+      },
+      {
+        shift_date_key: '2026-06-05',
+        punctuality_status: 'early',
+        early_arrival_minutes: 10,
+        net_worked_minutes: 720,
+        overtime_minutes: 30,
+      },
+    ],
+    explicitAbsences: [
+      { date_key: '2026-02-10', absence_type: 'excused', status: 'active' },
+      { date_key: '2026-04-02', absence_type: 'emergency', status: 'active' },
+    ],
+    dayOffDefault: 'fri',
+    fromDateKey: '2026-01-15',
+    toDateKey: '2026-06-20',
+    todayDateKey: '2026-06-20',
+  });
+
+  assert.equal(result.months.length, 6);
+  assert.deepEqual(
+    result.months.map((m) => m.monthKey),
+    ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06']
+  );
+  assert.equal(result.months[0].labelAr, 'يناير 2026');
+  assert.equal(result.months[0].daysPresent, 1);
+  assert.equal(result.months[0].totalNetMinutes, 700);
+  assert.equal(result.months[0].totalOvertimeMinutes, 15);
+
+  assert.equal(result.months[1].monthKey, '2026-02');
+  assert.equal(result.months[1].daysExcusedAbsence, 1);
+
+  assert.equal(result.months[2].monthKey, '2026-03');
+  assert.equal(result.months[2].daysLate, 1);
+  assert.equal(result.months[2].totalLateMinutes, 25);
+
+  assert.equal(result.months[5].monthKey, '2026-06');
+  assert.equal(result.months[5].labelAr, 'يونيو 2026');
+  assert.equal(result.months[5].daysPresent, 1);
+  assert.equal(result.months[5].totalOvertimeMinutes, 30);
 });

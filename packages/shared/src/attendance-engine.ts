@@ -12,6 +12,7 @@ export type CalendarDayStatus =
   | 'late'
   | 'auto_closed'
   | 'absent'
+  | 'excused_absence'
   | 'day_off'
   | 'worked_on_off'
   | 'upcoming';
@@ -160,6 +161,13 @@ export interface DayOffOverrideRecord {
   day_of_week: WeekdayCode | string;
 }
 
+export interface ExplicitAbsenceRecord {
+  date_key: string;
+  absence_type: string;
+  reason?: string;
+  status?: string;
+}
+
 export interface MonthlyCalendarEntry {
   dateKey: string;
   weekday: WeekdayCode;
@@ -193,6 +201,7 @@ export interface MonthlySummaryInput {
   toDateKey: string;
   todayDateKey?: string;
   policy?: AttendancePolicyConfig | null;
+  explicitAbsences?: ExplicitAbsenceRecord[];
 }
 
 export interface MonthlyEmployeeSummary {
@@ -205,6 +214,8 @@ export interface MonthlyEmployeeSummary {
   daysEarly: number;
   daysLate: number;
   daysAbsent: number;
+  daysExcusedAbsence: number;
+  explicitAbsenceCount: number;
   daysScheduledOff: number;
   daysWorkedOnOff: number;
   autoClosedCount: number;
@@ -219,6 +230,38 @@ export interface MonthlyEmployeeSummary {
   bonusEligible: boolean;
   bonusReason: string;
 }
+
+export interface MultiMonthBreakdownEntry {
+  monthKey: string;
+  labelAr: string;
+  daysPresent: number;
+  daysAbsent: number;
+  daysExcusedAbsence: number;
+  daysLate: number;
+  totalNetMinutes: number;
+  totalOvertimeMinutes: number;
+  totalLateMinutes: number;
+  punctualityScore: number;
+}
+
+export interface MultiMonthBreakdownResult {
+  months: MultiMonthBreakdownEntry[];
+}
+
+const ARABIC_MONTH_NAMES: ReadonlyArray<string> = [
+  'يناير',
+  'فبراير',
+  'مارس',
+  'أبريل',
+  'مايو',
+  'يونيو',
+  'يوليو',
+  'أغسطس',
+  'سبتمبر',
+  'أكتوبر',
+  'نوفمبر',
+  'ديسمبر',
+];
 
 const VALID_WEEKDAYS: ReadonlyArray<WeekdayCode> = [
   'sat',
@@ -831,6 +874,7 @@ export function computeMonthlyEmployeeSummary(
     fromDateKey,
     toDateKey,
     policy,
+    explicitAbsences = [],
   } = input;
 
   const todayDateKey =
@@ -876,12 +920,24 @@ export function computeMonthlyEmployeeSummary(
     else shiftsByDate.set(key, [s]);
   }
 
+  const explicitAbsenceByDate = new Map<string, ExplicitAbsenceRecord>();
+  for (const abs of explicitAbsences) {
+    if (!abs) continue;
+    const absStatus = String(abs.status ?? 'active').trim().toLowerCase();
+    if (absStatus === 'cancelled') continue;
+    const key = String(abs.date_key || '').trim();
+    if (!key) continue;
+    explicitAbsenceByDate.set(key, abs);
+  }
+
   const days: MonthlyCalendarEntry[] = [];
   let daysPresent = 0;
   let daysOnTime = 0;
   let daysEarly = 0;
   let daysLate = 0;
   let daysAbsent = 0;
+  let daysExcusedAbsence = 0;
+  let explicitAbsenceCount = 0;
   let daysScheduledOff = 0;
   let daysWorkedOnOff = 0;
   let autoClosedCount = 0;
@@ -1014,7 +1070,18 @@ export function computeMonthlyEmployeeSummary(
       });
     } else {
       let status: CalendarDayStatus;
-      if (isScheduledOff) {
+      const explicitAbs = explicitAbsenceByDate.get(cursor);
+      if (explicitAbs) {
+        explicitAbsenceCount += 1;
+        const absType = String(explicitAbs.absence_type || 'unexcused').trim().toLowerCase();
+        if (absType === 'excused' || absType === 'sick') {
+          status = 'excused_absence';
+          daysExcusedAbsence += 1;
+        } else {
+          status = 'absent';
+          daysAbsent += 1;
+        }
+      } else if (isScheduledOff) {
         status = 'day_off';
         if (cursor <= todayDateKey) {
           daysScheduledOff += 1;
@@ -1088,6 +1155,8 @@ export function computeMonthlyEmployeeSummary(
     daysEarly,
     daysLate,
     daysAbsent,
+    daysExcusedAbsence,
+    explicitAbsenceCount,
     daysScheduledOff,
     daysWorkedOnOff,
     autoClosedCount,
@@ -1102,4 +1171,67 @@ export function computeMonthlyEmployeeSummary(
     bonusEligible,
     bonusReason,
   };
+}
+
+/**
+ * Breaks down an employee's attendance summary across each calendar month overlapping [fromDateKey, toDateKey].
+ */
+export function computeMultiMonthBreakdown(
+  params: MonthlySummaryInput
+): MultiMonthBreakdownResult {
+  const fallbackKey =
+    params.todayDateKey && parseDateKey(params.todayDateKey)
+      ? params.todayDateKey
+      : getZonedParts(new Date(), DEFAULT_TIMEZONE).dateKey;
+
+  const fromParsed = parseDateKey(params.fromDateKey) ?? parseDateKey(fallbackKey)!;
+  const toParsed = parseDateKey(params.toDateKey) ?? fromParsed;
+
+  const fromKey = `${String(fromParsed.year).padStart(4, '0')}-${pad2(fromParsed.month)}-${pad2(fromParsed.day)}`;
+  const toKey = `${String(toParsed.year).padStart(4, '0')}-${pad2(toParsed.month)}-${pad2(toParsed.day)}`;
+
+  if (fromKey > toKey) {
+    return { months: [] };
+  }
+
+  const months: MultiMonthBreakdownEntry[] = [];
+  let year = fromParsed.year;
+  let month = fromParsed.month;
+
+  for (let i = 0; i < 120 && (year < toParsed.year || (year === toParsed.year && month <= toParsed.month)); i++) {
+    const monthKey = `${String(year).padStart(4, '0')}-${pad2(month)}`;
+    const monthStart = `${monthKey}-01`;
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const monthEnd = `${monthKey}-${pad2(daysInMonth)}`;
+
+    const sliceFrom = monthStart > fromKey ? monthStart : fromKey;
+    const sliceTo = monthEnd < toKey ? monthEnd : toKey;
+
+    const summary = computeMonthlyEmployeeSummary({
+      ...params,
+      fromDateKey: sliceFrom,
+      toDateKey: sliceTo,
+    });
+
+    months.push({
+      monthKey,
+      labelAr: `${ARABIC_MONTH_NAMES[month - 1] || monthKey} ${year}`,
+      daysPresent: summary.daysPresent,
+      daysAbsent: summary.daysAbsent,
+      daysExcusedAbsence: summary.daysExcusedAbsence,
+      daysLate: summary.daysLate,
+      totalNetMinutes: summary.totalNetMinutes,
+      totalOvertimeMinutes: summary.totalOvertimeMinutes,
+      totalLateMinutes: summary.totalLateMinutes,
+      punctualityScore: summary.punctualityScore,
+    });
+
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+
+  return { months };
 }

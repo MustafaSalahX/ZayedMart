@@ -189,6 +189,22 @@ export const ROLES_METADATA: Record<string, RoleMetadata> = {
     color: '#C26401',
     description: 'متابعة النواقص، تسجيل ملاحظات التوصيل، والتواصل الفوري مع الكاشيرية والتيم',
   },
+  customer_service: {
+    id: 'customer_service',
+    label: 'خدمة العملاء',
+    shortLabel: 'خدمة العملاء',
+    icon: 'support_agent',
+    color: '#0284C7',
+    description: 'إدارة شكاوى وطلبات العملاء والمرتجعات والاستبدال، تحويل الطلبات المخصوصة للمطبخ أو النواقص، ومتابعة رضا العملاء',
+  },
+  chef: {
+    id: 'chef',
+    label: 'الشيف / المطبخ والتحضير',
+    shortLabel: 'الشيف',
+    icon: 'skillet',
+    color: '#EA580C',
+    description: 'إدارة لوحة التحضير اليومي، طلب خامات المطبخ، تسجيل الصلاحية والهالك والنظافة، وتنفيذ الطلبات المخصوصة للعملاء',
+  },
   kiosk: {
     id: 'kiosk',
     label: 'شاشة كشك العمال (مقيدة)',
@@ -199,12 +215,17 @@ export const ROLES_METADATA: Record<string, RoleMetadata> = {
   },
 };
 
+export const ROLE_DEFAULT_COLORS: Record<string, string> = Object.fromEntries(
+  Object.entries(ROLES_METADATA).map(([id, meta]) => [id, meta.color])
+);
+
 export const ALL_PERMISSIONS: PermissionItem[] = [
   { id: 'attendance:self', label: 'تسجيل الحضور والبريك والانصراف الشخصي', group: 'الحضور والانصراف' },
   { id: 'attendance:self_request', label: 'تقديم طلب حضور / بريك / انصراف للموافقة', group: 'الحضور والانصراف' },
   { id: 'attendance:kiosk', label: 'تسجيل حضور كشك العمال / QR', group: 'الحضور والانصراف' },
   { id: 'attendance:read', label: 'عرض سجل الحضور التفصيلي والبريك', group: 'الحضور والانصراف' },
   { id: 'attendance:write', label: 'تسجيل حضور وانصراف للجميع وتحديد مدة البريك', group: 'الحضور والانصراف' },
+  { id: 'attendance:mark_absent', label: 'تغييب موظف رسمياً وإدارة الغياب', group: 'الحضور والانصراف' },
   { id: 'attendance:requests_approve', label: 'مراجعة واعتماد أو رفض طلبات حضور الموظفين', group: 'الحضور والانصراف' },
   { id: 'attendance:verify', label: 'تأكيد ومطابقة حضور الموظفين بالكاميرات في الميعاد ✓', group: 'الحضور والانصراف' },
   { id: 'attendance:hr_review', label: 'مراجعة HR للتأخيرات والإغلاق التلقائي للورديات', group: 'الحضور والانصراف' },
@@ -241,7 +262,13 @@ export const ALL_PERMISSIONS: PermissionItem[] = [
   { id: 'schedule:read', label: 'عرض جدول الإجازات الأسبوعي', group: 'جدول الإجازات' },
   { id: 'schedule:manage', label: 'إدارة وتعديل جدول الإجازات واعتماد التبديلات', group: 'جدول الإجازات' },
   { id: 'schedule:swap_request', label: 'طلب تبديل/ترحيل الإجازة والموافقة على تبديل الزملاء', group: 'جدول الإجازات' },
+  { id: 'chef:read', label: 'عرض شاشة المطبخ والتحضير', group: 'المطبخ والشيفات' },
+  { id: 'chef:write', label: 'إدارة التحضير وخامات المطبخ وسجل الصلاحية والنظافة', group: 'المطبخ والشيفات' },
+  { id: 'cs:read', label: 'عرض مكتب خدمة العملاء', group: 'خدمة العملاء' },
+  { id: 'cs:write', label: 'إنشاء ومتابعة وحل تذاكر خدمة العملاء', group: 'خدمة العملاء' },
 ];
+
+export const PERMISSION_CATALOG = ALL_PERMISSIONS;
 
 export const ATTENDANCE_AUTHORIZED_ROLES = [
   'owner',
@@ -264,6 +291,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   manager: [
     'attendance:read',
     'attendance:write',
+    'attendance:mark_absent',
     'attendance:self_request',
     'attendance:requests_approve',
     'attendance:verify',
@@ -275,6 +303,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'shortages:read',
     'shortages:write',
     'shortages:manage',
+    'chef:read',
+    'chef:write',
+    'cs:read',
+    'cs:write',
     'notes:read',
     'notes:write',
     'notes:resolve',
@@ -302,6 +334,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   supervisor: [
     'attendance:read',
     'attendance:write',
+    'attendance:mark_absent',
     'attendance:self_request',
     'attendance:requests_approve',
     'attendance:verify',
@@ -311,6 +344,10 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'shortages:read',
     'shortages:write',
     'shortages:manage',
+    'chef:read',
+    'chef:write',
+    'cs:read',
+    'cs:write',
     'notes:read',
     'notes:write',
     'notes:resolve',
@@ -333,7 +370,9 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
   hr: [
     'attendance:read',
     'attendance:write',
+    'attendance:mark_absent',
     'attendance:self_request',
+    'attendance:requests_approve',
     'attendance:hr_review',
     'attendance:policy_manage',
     'staff:manage',
@@ -382,6 +421,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'attendance:kiosk',
     'attendance:read',
     'attendance:write',
+    'attendance:mark_absent',
     'attendance:self_request',
     'attendance:requests_approve',
     'attendance:verify',
@@ -406,6 +446,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'attendance:kiosk',
     'attendance:read',
     'attendance:write',
+    'attendance:mark_absent',
     'attendance:self_request',
     'attendance:requests_approve',
     'trucks:read',
@@ -467,6 +508,37 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     'profile:edit_self',
     'schedule:read',
   ],
+  customer_service: [
+    'cs:read',
+    'cs:write',
+    'shortages:read',
+    'shortages:write',
+    'chef:read',
+    'notes:read',
+    'notes:write',
+    'chat:read',
+    'chat:write',
+    'walkie:use',
+    'attendance:self_request',
+    'profile:view',
+    'profile:edit_self',
+    'schedule:read',
+  ],
+  chef: [
+    'chef:read',
+    'chef:write',
+    'shortages:read',
+    'shortages:write',
+    'notes:read',
+    'notes:write',
+    'chat:read',
+    'chat:write',
+    'walkie:use',
+    'attendance:self_request',
+    'profile:view',
+    'profile:edit_self',
+    'schedule:read',
+  ],
   kiosk: ['attendance:kiosk'],
 };
 
@@ -475,6 +547,7 @@ export function getPrimaryWalkieChannelForRole(role: string): WalkieChannelId {
     case 'security':
       return 'security';
     case 'cashier':
+    case 'customer_service':
       return 'cashier';
     case 'warehouse':
       return 'warehouse';
@@ -546,6 +619,34 @@ export function inferDefaultRoleFromDepartment(department = '', roleTitle = ''):
   if (dept === 'المدير' || title.includes('مدير')) return 'manager';
   if (dept.includes('إدارة') || dept.includes('مشرف') || title.includes('مشرف')) return 'supervisor';
   if (dept.includes('كاشير') || title.includes('كاشير')) return 'cashier';
+  if (
+    dept.includes('خدمة العملاء') ||
+    dept.includes('خدمة عملاء') ||
+    dept.includes('العملاء') ||
+    deptLower.includes('customer_service') ||
+    deptLower.includes('customer service') ||
+    title.includes('خدمة العملاء') ||
+    title.includes('خدمة عملاء')
+  ) {
+    return 'customer_service';
+  }
+  if (
+    dept.includes('الشيف') ||
+    dept.includes('شيف') ||
+    dept.includes('المطبخ') ||
+    dept.includes('مطبخ') ||
+    dept.includes('مخبز') ||
+    dept.includes('جزارة') ||
+    dept.includes('أجبان') ||
+    deptLower.includes('chef') ||
+    deptLower.includes('kitchen') ||
+    title.includes('شيف') ||
+    title.includes('مطبخ') ||
+    title.includes('خباز') ||
+    title.includes('جزار')
+  ) {
+    return 'chef';
+  }
   if (dept.includes('مخزن') || title.includes('مخزن')) return 'warehouse';
   if (dept.includes('دليفري') || title.includes('دليفري') || title.includes('توصيل') || title.includes('طيار')) return 'delivery';
   return 'hall';
