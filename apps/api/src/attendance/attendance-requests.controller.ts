@@ -370,20 +370,25 @@ export class AttendanceRequestsController {
     }
   }
 
-  @Get('pending')
-  @RequireAnyPermission(['attendance:requests_approve', 'attendance:hr_review'])
-  async getPendingQueue(
-    @Query('status') rawStatus: string | undefined,
-    @Query('date') rawDate: string | undefined,
-    @Query('branch_id') rawBranchId: string | undefined,
-    @Res() res: Response
+  private async listAttendanceRequests(
+    rawStatus: string | undefined,
+    rawDate: string | undefined,
+    rawBranchId: string | undefined,
+    rawBranchIdCamel: string | undefined,
+    rawLimit: string | undefined,
+    res: Response
   ) {
     try {
-      const branchId = String(rawBranchId || '').trim();
+      const branchId = String(rawBranchId ?? rawBranchIdCamel ?? '').trim();
       await this.sweepOverdueSafe(branchId && branchId !== 'all' ? branchId : 'main');
 
       const statusParam = String(rawStatus || 'pending').trim();
       const dateParam = String(rawDate || '').trim();
+      const parsedLimit = Number(normalizeDigits(String(rawLimit ?? '').trim()));
+      const limit =
+        Number.isFinite(parsedLimit) && parsedLimit > 0
+          ? Math.min(500, Math.round(parsedLimit))
+          : 200;
 
       const conditions: string[] = [];
       const params: any[] = [];
@@ -408,7 +413,7 @@ export class AttendanceRequestsController {
 
       const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const rows = await this.db.queryAll<any>(
-        `SELECT * FROM attendance_requests ${whereSql} ORDER BY requested_at DESC LIMIT 200`,
+        `SELECT * FROM attendance_requests ${whereSql} ORDER BY requested_at DESC LIMIT ${limit}`,
         params
       );
 
@@ -445,6 +450,46 @@ export class AttendanceRequestsController {
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
+  }
+
+  @Get('pending')
+  @RequireAnyPermission(['attendance:requests_approve', 'attendance:hr_review'])
+  async getPendingQueue(
+    @Query('status') rawStatus: string | undefined,
+    @Query('date') rawDate: string | undefined,
+    @Query('branch_id') rawBranchId: string | undefined,
+    @Query('branchId') rawBranchIdCamel: string | undefined,
+    @Query('limit') rawLimit: string | undefined,
+    @Res() res: Response
+  ) {
+    return this.listAttendanceRequests(
+      rawStatus,
+      rawDate,
+      rawBranchId,
+      rawBranchIdCamel,
+      rawLimit,
+      res
+    );
+  }
+
+  @Get('list')
+  @RequireAnyPermission(['attendance:requests_approve', 'attendance:hr_review'])
+  async getRequestsList(
+    @Query('status') rawStatus: string | undefined,
+    @Query('date') rawDate: string | undefined,
+    @Query('branch_id') rawBranchId: string | undefined,
+    @Query('branchId') rawBranchIdCamel: string | undefined,
+    @Query('limit') rawLimit: string | undefined,
+    @Res() res: Response
+  ) {
+    return this.listAttendanceRequests(
+      rawStatus,
+      rawDate,
+      rawBranchId,
+      rawBranchIdCamel,
+      rawLimit,
+      res
+    );
   }
 
   @Post(':id/approve')
@@ -496,6 +541,50 @@ export class AttendanceRequestsController {
         }
       }
 
+      const originalBreakMinutes = Number(reqRow.requested_break_minutes || 0);
+      const rawApprovedBreak = body?.approved_break_minutes;
+      const hasApprovedBreak =
+        rawApprovedBreak !== undefined &&
+        rawApprovedBreak !== null &&
+        String(rawApprovedBreak).trim() !== '';
+
+      let parsedApprovedBreak = 0;
+      if (hasApprovedBreak && reqRow.request_type === 'break_start') {
+        parsedApprovedBreak = Number(normalizeDigits(String(rawApprovedBreak).trim()));
+        if (
+          !Number.isFinite(parsedApprovedBreak) ||
+          parsedApprovedBreak < 1 ||
+          parsedApprovedBreak > 240
+        ) {
+          return res.status(400).json({
+            error: 'مدة البريك المعتمدة يجب أن تكون رقمًا بين 1 و 240 دقيقة',
+          });
+        }
+      }
+
+      const effectiveBreakMinutes =
+        reqRow.request_type === 'break_start'
+          ? hasApprovedBreak
+            ? Math.round(parsedApprovedBreak)
+            : originalBreakMinutes || 15
+          : originalBreakMinutes;
+
+      const rawApprovedBreakReason =
+        body?.approved_break_reason !== undefined && body?.approved_break_reason !== null
+          ? String(body.approved_break_reason).trim().slice(0, 200)
+          : '';
+      let effectiveBreakReason =
+        rawApprovedBreakReason || String(reqRow.break_reason || '').trim() || '';
+
+      const breakModified =
+        reqRow.request_type === 'break_start' &&
+        hasApprovedBreak &&
+        effectiveBreakMinutes !== originalBreakMinutes;
+      if (breakModified) {
+        const tag = ` (تم تعديل المدة من ${originalBreakMinutes} إلى ${effectiveBreakMinutes} د)`;
+        effectiveBreakReason = `${effectiveBreakReason}${tag}`.trim();
+      }
+
       const reviewNote = String(body?.review_note || '').trim().slice(0, 300);
       const autoVerified = auth.has('attendance:verify');
       const effectiveIso = effectiveDate.toISOString();
@@ -510,8 +599,11 @@ export class AttendanceRequestsController {
         verified_by: autoVerified ? auth.actorLabel : '',
         cctv_status: autoVerified ? 'confirmed' : 'pending',
         cctv_note: reviewNote,
-        allowed_break_minutes: reqRow.requested_break_minutes,
-        break_reason: reqRow.break_reason,
+        allowed_break_minutes:
+          reqRow.request_type === 'break_start'
+            ? effectiveBreakMinutes
+            : reqRow.requested_break_minutes,
+        break_reason: effectiveBreakReason,
         source: 'self_request',
         request_id: reqRow.id,
         actorUser: auth.user,
@@ -521,6 +613,10 @@ export class AttendanceRequestsController {
       const nowIso = new Date().toISOString();
       const resultingLogId = String(createdLog?.id || '');
       const resultingShiftId = String((createdLog as any)?.shift_id || '');
+      const updatedBreakMinutes =
+        reqRow.request_type === 'break_start'
+          ? effectiveBreakMinutes
+          : reqRow.requested_break_minutes;
 
       const updateRes = await this.db.execute(
         `UPDATE attendance_requests
@@ -532,6 +628,8 @@ export class AttendanceRequestsController {
              approved_effective_at = ?,
              resulting_log_id = ?,
              resulting_shift_id = ?,
+             requested_break_minutes = ?,
+             break_reason = ?,
              updated_at = ?
          WHERE id = ? AND status = 'pending'`,
         [
@@ -542,6 +640,8 @@ export class AttendanceRequestsController {
           effectiveIso,
           resultingLogId,
           resultingShiftId,
+          updatedBreakMinutes,
+          effectiveBreakReason,
           nowIso,
           reqRow.id,
         ]
@@ -561,7 +661,7 @@ export class AttendanceRequestsController {
         userName: auth.user.display_name,
         role: auth.user.role,
         action: `اعتماد ${REQUEST_TYPE_ARABIC[reqRow.request_type] || reqRow.request_type}`,
-        details: `اعتماد طلب الموظف "${reqRow.employee_name}" بتاريخ ${reqRow.date_key} — الوقت الفعلي ${getZonedParts(effectiveDate, DEFAULT_TIMEZONE).hhmm}${rawAdjusted ? ` (تم تعديله من ${getZonedParts(new Date(reqRow.requested_at), DEFAULT_TIMEZONE).hhmm})` : ''}${reviewNote ? ` — ${reviewNote}` : ''}`,
+        details: `اعتماد طلب الموظف "${reqRow.employee_name}" بتاريخ ${reqRow.date_key} — الوقت الفعلي ${getZonedParts(effectiveDate, DEFAULT_TIMEZONE).hhmm}${rawAdjusted ? ` (تم تعديله من ${getZonedParts(new Date(reqRow.requested_at), DEFAULT_TIMEZONE).hhmm})` : ''}${breakModified ? ` — مدة البريك ${effectiveBreakMinutes} د (من ${originalBreakMinutes} د)` : ''}${reviewNote ? ` — ${reviewNote}` : ''}`,
         ip: getClientIp(req),
       });
 
@@ -583,7 +683,13 @@ export class AttendanceRequestsController {
       );
       await this.realtime.broadcastStoreUpdate('attendance_request_resolved');
 
-      return res.json({ ok: true, request: updated, log: createdLog });
+      return res.json({
+        ok: true,
+        request: updated,
+        log: createdLog,
+        original_break_minutes: originalBreakMinutes,
+        approved_break_minutes: effectiveBreakMinutes,
+      });
     } catch (err: any) {
       const status = typeof err?.getStatus === 'function' ? err.getStatus() : err?.status || 500;
       return res.status(status).json({ error: err.message });
