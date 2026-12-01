@@ -142,6 +142,7 @@ export const ALL_PERMISSION_IDS = [
   'attendance:kiosk',
   'attendance:read',
   'attendance:write',
+  'attendance:mark_absent',
   'attendance:requests_approve',
   'attendance:verify',
   'attendance:hr_review',
@@ -152,6 +153,10 @@ export const ALL_PERMISSION_IDS = [
   'shortages:read',
   'shortages:write',
   'shortages:manage',
+  'chef:read',
+  'chef:write',
+  'cs:read',
+  'cs:write',
   'notes:read',
   'notes:write',
   'notes:resolve',
@@ -2773,6 +2778,7 @@ export async function fetchPendingAttendanceRequests(params = {}) {
   const qs = new URLSearchParams();
   if (params.status) qs.set('status', String(params.status));
   if (params.date) qs.set('date', String(params.date));
+  if (params.limit) qs.set('limit', String(params.limit));
   const query = qs.toString();
   return apiRequest(`/api/attendance-requests/pending${query ? `?${query}` : ''}`, 'GET');
 }
@@ -2895,4 +2901,97 @@ export async function syncOdooEmployees(payload = {}) {
 
 export async function syncOdooAttendance(payload = {}) {
   return apiRequest('/api/odoo/sync-attendance', 'POST', payload);
+}
+
+// ============================================================================
+// V6 ENTERPRISE ENDPOINTS (ABSENCES, DIRECT PERMISSION, ROLL-CALL, CHEF, CS)
+// ============================================================================
+
+export async function fetchAttendanceAbsences(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.date) qs.set('date', String(params.date));
+  if (params.from) qs.set('from', String(params.from));
+  if (params.to) qs.set('to', String(params.to));
+  if (params.branchId) qs.set('branchId', String(params.branchId));
+  if (params.branch_id) qs.set('branchId', String(params.branch_id));
+  if (params.includeCancelled) qs.set('includeCancelled', '1');
+  const query = qs.toString();
+  return apiRequest(`/api/attendance/absences${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function markEmployeeAbsent(payload = {}) {
+  return apiRequest('/api/attendance/mark-absent', 'POST', payload);
+}
+
+export async function cancelEmployeeAbsence(id) {
+  return apiRequest(`/api/attendance/mark-absent/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export async function grantAttendancePermission(payload = {}) {
+  return apiRequest('/api/attendance/grant-permission', 'POST', payload);
+}
+
+export async function fetchHrRollCall(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.date) qs.set('date', String(params.date));
+  if (params.department) qs.set('department', String(params.department));
+  if (params.branchId) qs.set('branchId', String(params.branchId));
+  if (params.branch_id) qs.set('branchId', String(params.branch_id));
+  const query = qs.toString();
+  return apiRequest(`/api/hr/roll-call${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function fetchChefOverview(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.date) qs.set('date', String(params.date));
+  if (params.branchId) qs.set('branchId', String(params.branchId));
+  if (params.branch_id) qs.set('branchId', String(params.branch_id));
+  const query = qs.toString();
+  return apiRequest(`/api/chef/overview${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function createChefPrepTask(payload = {}) {
+  return apiRequest('/api/chef/prep-tasks', 'POST', payload);
+}
+
+export async function updateChefPrepTask(id, payload = {}) {
+  return apiRequest(`/api/chef/prep-tasks/${encodeURIComponent(id)}`, 'PATCH', payload);
+}
+
+export async function deleteChefPrepTask(id) {
+  return apiRequest(`/api/chef/prep-tasks/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export async function createChefKitchenLog(payload = {}) {
+  return apiRequest('/api/chef/kitchen-logs', 'POST', payload);
+}
+
+export async function deleteChefKitchenLog(id) {
+  return apiRequest(`/api/chef/kitchen-logs/${encodeURIComponent(id)}`, 'DELETE');
+}
+
+export async function requestChefIngredient(payload = {}) {
+  return apiRequest('/api/chef/request-ingredient', 'POST', payload);
+}
+
+export async function fetchCsTickets(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set('status', String(params.status));
+  if (params.category) qs.set('category', String(params.category));
+  if (params.branchId) qs.set('branchId', String(params.branchId));
+  if (params.branch_id) qs.set('branchId', String(params.branch_id));
+  const query = qs.toString();
+  return apiRequest(`/api/customer-service/tickets${query ? `?${query}` : ''}`, 'GET');
+}
+
+export async function createCsTicket(payload = {}) {
+  return apiRequest('/api/customer-service/tickets', 'POST', payload);
+}
+
+export async function updateCsTicket(id, payload = {}) {
+  return apiRequest(`/api/customer-service/tickets/${encodeURIComponent(id)}`, 'PATCH', payload);
+}
+
+export async function deleteCsTicket(id) {
+  return apiRequest(`/api/customer-service/tickets/${encodeURIComponent(id)}`, 'DELETE');
 }

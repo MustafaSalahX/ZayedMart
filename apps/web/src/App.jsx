@@ -47,8 +47,11 @@ import { useTheme } from './lib/themeContext.jsx';
 import { emitWalkieSseEvent, useWalkieTalkie } from './lib/useWalkieTalkie.js';
 
 const AttendanceView = lazy(() => import('./components/AttendanceView.jsx'));
+const RequestsGateView = lazy(() => import('./components/RequestsGateView.jsx'));
 const HrAttendanceView = lazy(() => import('./components/HrAttendanceView.jsx'));
 const AccountantPayrollView = lazy(() => import('./components/AccountantPayrollView.jsx'));
+const ChefKitchenView = lazy(() => import('./components/ChefKitchenView.jsx'));
+const CustomerServiceView = lazy(() => import('./components/CustomerServiceView.jsx'));
 const MyProfileView = lazy(() => import('./components/MyProfileView.jsx'));
 const MyAttendanceView = lazy(() => import('./components/MyAttendanceView.jsx'));
 const AdminDashboard = lazy(() => import('./components/AdminDashboard.jsx'));
@@ -71,8 +74,11 @@ function getTodayLocalKey() {
 const VALID_URL_TABS = [
   'my_attendance',
   'attendance',
+  'requests',
   'hr',
   'payroll',
+  'chef',
+  'customer_service',
   'shortages',
   'schedule',
   'trucks',
@@ -813,6 +819,8 @@ export default function App() {
   const canApproveRequests = hasPermission(permissions, role, 'attendance:requests_approve');
   const canHrReview = hasPermission(permissions, role, 'attendance:hr_review');
   const canPayrollRead = hasPermission(permissions, role, 'payroll:read');
+  const canChef = hasAnyPermission(permissions, role, ['chef:read', 'chef:write']);
+  const canCustomerService = hasAnyPermission(permissions, role, ['cs:read', 'cs:write']);
   const canKiosk = hasAnyPermission(permissions, role, [
     'attendance:kiosk',
     'users:manage',
@@ -877,8 +885,11 @@ export default function App() {
     const tabAllowed =
       (activeTab === 'my_attendance' && canSelfRequest) ||
       (activeTab === 'attendance' && canAttendance) ||
+      (activeTab === 'requests' && canApproveRequests) ||
       (activeTab === 'hr' && canHrReview) ||
       (activeTab === 'payroll' && canPayrollRead) ||
+      (activeTab === 'chef' && canChef) ||
+      (activeTab === 'customer_service' && canCustomerService) ||
       (activeTab === 'shortages' && canShortages) ||
       (activeTab === 'schedule' && canSchedule) ||
       (activeTab === 'trucks' && canTrucks) ||
@@ -898,8 +909,11 @@ export default function App() {
     activeTab,
     canSelfRequest,
     canAttendance,
+    canApproveRequests,
     canHrReview,
     canPayrollRead,
+    canChef,
+    canCustomerService,
     canShortages,
     canSchedule,
     canTrucks,
@@ -1166,10 +1180,18 @@ export default function App() {
             canUseWalkie={walkie.canUseWalkie}
           />
 
-          {/* Context-Aware Single Mobile FAB (hidden on Dashboard, HR, Payroll, Profile, MyAttendance, Settings & Chat) */}
-          {!['settings', 'dashboard', 'hr', 'payroll', 'profile', 'my_attendance'].includes(
-            activeTab
-          ) && (
+          {/* Context-Aware Single Mobile FAB (hidden on Dashboard, Requests, HR, Payroll, Chef, CS, Profile, MyAttendance, Settings & Chat) */}
+          {![
+            'settings',
+            'dashboard',
+            'requests',
+            'hr',
+            'payroll',
+            'chef',
+            'customer_service',
+            'profile',
+            'my_attendance',
+          ].includes(activeTab) && (
             <SmartFab
               activeTab={activeTab}
               hasBottomNav={hasBottomNav}
@@ -1304,7 +1326,9 @@ export default function App() {
       <SmartAlertsAndHandoverBar
         data={data}
         showBanners={
-          !['dashboard', 'settings', 'hr', 'payroll', 'profile'].includes(activeTab)
+          !['dashboard', 'settings', 'hr', 'payroll', 'profile', 'requests'].includes(
+            activeTab
+          )
         }
         canAttendance={canAttendance}
         canTrucks={canTrucks}
@@ -1366,6 +1390,16 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'requests' && canApproveRequests && (
+          <RequestsGateView
+            authUser={authUser}
+            permissions={permissions}
+            onToast={showToast}
+            onRequestsUpdated={() => loadData()}
+            onOpenKiosk={canKiosk ? handleLockToKiosk : undefined}
+          />
+        )}
+
         {activeTab === 'hr' && canHrReview && (
           <HrAttendanceView
             data={data}
@@ -1387,6 +1421,22 @@ export default function App() {
             authUser={authUser}
             permissions={permissions}
             onRefresh={loadData}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'chef' && canChef && (
+          <ChefKitchenView
+            authUser={authUser}
+            permissions={permissions}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'customer_service' && canCustomerService && (
+          <CustomerServiceView
+            authUser={authUser}
+            permissions={permissions}
             onToast={showToast}
           />
         )}

@@ -1,5 +1,5 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TIMEZONE, getZonedParts } from '@zayed-mart/shared';
+import { DEFAULT_TIMEZONE, getCairoDateKey, getZonedParts } from '@zayed-mart/shared';
 import ProofUploader from './ProofUploader.jsx';
 import SecurityRequestsQueue from './SecurityRequestsQueue.jsx';
 import VoiceMicButton from './VoiceMicButton.jsx';
@@ -35,6 +35,8 @@ import { useThemeArchitecture } from '../lib/themeContext.jsx';
 import {
   postActionWithOfflineSupport,
   apiRequest,
+  hasAnyPermission,
+  hasPermission,
   lockDeviceToKiosk,
   verifyAttendanceLog,
   computeShiftDurationHoursClient,
@@ -142,6 +144,11 @@ const AttendanceEmployeeRow = React.memo(function AttendanceEmployeeRow({
             {row.isAutoClosed && (
               <Badge tone="accent">إغلاق تلقائي</Badge>
             )}
+            {row.activeAbsence && (
+              <Badge tone={row.activeAbsenceTone}>
+                غائب: {row.activeAbsenceLabel}
+              </Badge>
+            )}
             {shiftBadge && (
               <Badge tone={shiftBadge.tone}>{shiftBadge.label}</Badge>
             )}
@@ -212,6 +219,22 @@ const ACTION_META = {
   check_out: { label: 'انصراف', dotTone: 'danger' },
 };
 
+const ABSENCE_TYPES = [
+  { id: 'unexcused', label: 'غياب بدون إذن', tone: 'danger' },
+  { id: 'excused', label: 'إجازة / إذن غياب', tone: 'warning' },
+  { id: 'sick', label: 'إجازة مرضية', tone: 'warning' },
+  { id: 'emergency', label: 'ظرف طارئ', tone: 'danger' },
+];
+
+const ABSENCE_TYPE_MAP = Object.fromEntries(ABSENCE_TYPES.map((t) => [t.id, t]));
+
+const PERMISSION_ACTION_TYPES = [
+  { id: 'check_in', label: 'حضور', icon: 'how_to_reg' },
+  { id: 'check_out', label: 'انصراف', icon: 'logout' },
+  { id: 'break_start', label: 'بريك', icon: 'free_breakfast' },
+  { id: 'break_end', label: 'عودة', icon: 'check' },
+];
+
 /**
  * Attendance & Security Gate Control View (`الحضور` / `بوابة الأمن`):
  * - Auto-renders `<MyAttendanceView />` for self-request employees without gate read/write access.
@@ -227,6 +250,8 @@ export default function AttendanceView({
   maxBreakMinutes = 30,
   actorName = 'الأمن',
   actorRole = '',
+  permissions = [],
+  todayAbsences = null,
   myProfile = null,
   filterRequest = null,
   loading = false,
@@ -287,7 +312,26 @@ export default function AttendanceView({
   const [deleteLogTarget, setDeleteLogTarget] = useState(null);
   const [deletingLogId, setDeletingLogId] = useState('');
 
+  const [absences, setAbsences] = useState(() =>
+    Array.isArray(todayAbsences) ? todayAbsences : []
+  );
+  const [absenceBusyId, setAbsenceBusyId] = useState('');
+  const [markAbsentTarget, setMarkAbsentTarget] = useState(null);
+  const [absenceType, setAbsenceType] = useState('unexcused');
+  const [absenceReason, setAbsenceReason] = useState('');
+  const [markAbsentSubmitting, setMarkAbsentSubmitting] = useState(false);
+
+  const [grantSheetOpen, setGrantSheetOpen] = useState(false);
+  const [grantEmpId, setGrantEmpId] = useState('');
+  const [grantActionType, setGrantActionType] = useState('check_in');
+  const [grantBreakMins, setGrantBreakMins] = useState(maxBreakMinutes || 30);
+  const [grantTimeHHMM, setGrantTimeHHMM] = useState('');
+  const [grantNote, setGrantNote] = useState('');
+  const [grantSubmitting, setGrantSubmitting] = useState(false);
+
   const cardsSectionRef = useRef(null);
+  const effectiveDateKey = useMemo(() => dateKey || getCairoDateKey(), [dateKey]);
+  const hasExplicitPermissions = Array.isArray(permissions) && permissions.length > 0;
   const canCallPhone = CALL_ALLOWED_ROLES.has(actorRole) || canReadLogs;
   const isOwner = actorRole === 'owner';
   const resolvedCanLockToKiosk =
@@ -304,9 +348,70 @@ export default function AttendanceView({
             canWrite ||
             ['owner', 'manager', 'supervisor', 'security', 'cctv', 'hr'].includes(actorRole)
         );
+  const canMarkAbsent = hasExplicitPermissions
+    ? hasPermission(permissions, actorRole, 'attendance:mark_absent')
+    : Boolean(
+        ['owner', 'manager', 'supervisor', 'hr', 'security', 'cctv'].includes(actorRole) ||
+          (canWrite && actorRole !== 'kiosk')
+      );
+  const canGrantPermission = hasExplicitPermissions
+    ? hasAnyPermission(permissions, actorRole, ['attendance:requests_approve', 'attendance:write'])
+    : Boolean(resolvedCanApproveRequests || canWrite);
   const canSeeGate = Boolean(canWrite || canReadLogs);
   void canSelfAttendance;
   void onOpenMyProfile;
+
+  useEffect(() => {
+    if (Array.isArray(todayAbsences)) {
+      setAbsences(todayAbsences);
+    }
+  }, [todayAbsences]);
+
+  const loadAbsences = useCallback(async () => {
+    if (!canSeeGate || !canMarkAbsent) return;
+    try {
+      const res = await apiRequest(
+        `/api/attendance/absences?date=${encodeURIComponent(effectiveDateKey)}`,
+        'GET'
+      );
+      if (Array.isArray(res?.absences)) {
+        setAbsences(res.absences);
+      } else if (Array.isArray(res)) {
+        setAbsences(res);
+      }
+    } catch {
+      if (Array.isArray(todayAbsences)) {
+        setAbsences(todayAbsences);
+      }
+    }
+  }, [canSeeGate, canMarkAbsent, effectiveDateKey, todayAbsences]);
+
+  useEffect(() => {
+    loadAbsences();
+    const handleRefreshEvent = () => {
+      loadAbsences();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('zayed:store-changed', handleRefreshEvent);
+      window.addEventListener('zayed:attendance-requests-updated', handleRefreshEvent);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('zayed:store-changed', handleRefreshEvent);
+        window.removeEventListener('zayed:attendance-requests-updated', handleRefreshEvent);
+      }
+    };
+  }, [loadAbsences]);
+
+  const absenceByEmpId = useMemo(() => {
+    const map = new Map();
+    for (const item of absences) {
+      if (item?.employee_id && item.status !== 'cancelled' && !map.has(item.employee_id)) {
+        map.set(item.employee_id, item);
+      }
+    }
+    return map;
+  }, [absences]);
 
   const handleKioskLaunch = useCallback(async () => {
     if (lockingKiosk) return;
@@ -891,6 +996,102 @@ export default function AttendanceView({
     }
   }
 
+  function openMarkAbsentSheet(emp, e) {
+    e?.stopPropagation?.();
+    if (!emp || !canMarkAbsent) return;
+    setMarkAbsentTarget(emp);
+    setAbsenceType('unexcused');
+    setAbsenceReason('');
+  }
+
+  async function handleConfirmMarkAbsent(e) {
+    e?.preventDefault?.();
+    if (!markAbsentTarget?.id || markAbsentSubmitting || !canMarkAbsent) return;
+    setMarkAbsentSubmitting(true);
+    try {
+      await apiRequest('/api/attendance/mark-absent', 'POST', {
+        employee_id: markAbsentTarget.id,
+        date_key: effectiveDateKey,
+        absence_type: absenceType,
+        ...(absenceReason.trim() ? { reason: absenceReason.trim() } : {}),
+      });
+      playSuccessChime('out');
+      onToast?.(`تم تسجيل غياب ${markAbsentTarget.name}`);
+      setMarkAbsentTarget(null);
+      await loadAbsences();
+      onRefresh?.();
+    } catch (err) {
+      onToast?.(err?.message || 'تعذر تسجيل الغياب', 'error');
+    } finally {
+      setMarkAbsentSubmitting(false);
+    }
+  }
+
+  async function handleCancelAbsence(absence, e) {
+    e?.stopPropagation?.();
+    if (!absence?.id || absenceBusyId || !canMarkAbsent) return;
+    setAbsenceBusyId(absence.id);
+    try {
+      await apiRequest(
+        `/api/attendance/mark-absent/${encodeURIComponent(absence.id)}`,
+        'DELETE'
+      );
+      playSuccessChime('in');
+      onToast?.(`تم إلغاء غياب ${absence.employee_name || ''}`.trim());
+      setAbsences((prev) => prev.filter((item) => item.id !== absence.id));
+      await loadAbsences();
+      onRefresh?.();
+    } catch (err) {
+      onToast?.(err?.message || 'تعذر إلغاء الغياب', 'error');
+    } finally {
+      setAbsenceBusyId('');
+    }
+  }
+
+  function openGrantPermissionSheet() {
+    if (!canGrantPermission) return;
+    setGrantEmpId((prev) => prev || employees[0]?.id || '');
+    setGrantActionType('check_in');
+    setGrantBreakMins(maxBreakMinutes || 30);
+    setGrantTimeHHMM('');
+    setGrantNote('');
+    setGrantSheetOpen(true);
+  }
+
+  async function handleConfirmGrantPermission(e) {
+    e?.preventDefault?.();
+    if (!grantEmpId || grantSubmitting || !canGrantPermission) return;
+    if (grantActionType === 'break_start') {
+      const mins = Number(grantBreakMins);
+      if (!Number.isFinite(mins) || mins < 1 || mins > 240) {
+        onToast?.('مدة البريك يجب أن تكون بين 1 و 240 دقيقة', 'error');
+        return;
+      }
+    }
+    setGrantSubmitting(true);
+    try {
+      await apiRequest('/api/attendance/grant-permission', 'POST', {
+        employee_id: grantEmpId,
+        action_type: grantActionType,
+        date_key: effectiveDateKey,
+        ...(grantTimeHHMM.trim() ? { time_hhmm: grantTimeHHMM.trim() } : {}),
+        ...(grantActionType === 'break_start'
+          ? { allowed_break_minutes: Math.round(Number(grantBreakMins) || 30) }
+          : {}),
+        ...(grantNote.trim() ? { note: grantNote.trim() } : {}),
+      });
+      playSuccessChime(grantActionType === 'check_out' ? 'out' : 'in');
+      onToast?.('تم منح الإذن الفوري وتسجيل الحركة ✓');
+      setGrantSheetOpen(false);
+      await loadAbsences();
+      onRefresh?.();
+    } catch (err) {
+      onToast?.(err?.message || 'تعذر منح الإذن الفوري', 'error');
+    } finally {
+      setGrantSubmitting(false);
+    }
+  }
+
   if (!canSeeGate) {
     return (
       <Suspense fallback={<SkeletonList rows={4} />}>
@@ -983,6 +1184,21 @@ export default function AttendanceView({
       emp.isScheduledOff &&
       !emp.workedOnDayOff;
 
+    const activeAbsence =
+      emp.currentStatus === 'absent' ? absenceByEmpId.get(emp.id) || null : null;
+    const absenceMeta = activeAbsence
+      ? ABSENCE_TYPE_MAP[activeAbsence.absence_type] || {
+          label: activeAbsence.absence_type || 'غياب',
+          tone: 'danger',
+        }
+      : null;
+    const activeAbsenceTone = absenceMeta?.tone || 'danger';
+    const activeAbsenceLabel = activeAbsence
+      ? activeAbsence.reason
+        ? `${absenceMeta.label} (${activeAbsence.reason})`
+        : absenceMeta.label
+      : '';
+
     const dotTone = isOffToday
       ? 'purple'
       : emp.currentStatus === 'present'
@@ -1023,6 +1239,9 @@ export default function AttendanceView({
       canCheckInAfterCheckout,
       nextWindowTimeStr,
       isAutoClosed,
+      activeAbsence,
+      activeAbsenceTone,
+      activeAbsenceLabel,
       dotTone,
       dotLabel,
       metaParts,
@@ -1055,6 +1274,29 @@ export default function AttendanceView({
           >
             حضور
           </Button>
+        )}
+
+        {canMarkAbsent && emp.currentStatus === 'absent' && (
+          row.activeAbsence ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={absenceBusyId === row.activeAbsence.id}
+              disabled={Boolean(absenceBusyId) && absenceBusyId !== row.activeAbsence.id}
+              onClick={(e) => handleCancelAbsence(row.activeAbsence, e)}
+            >
+              إلغاء الغياب
+            </Button>
+          ) : (
+            <Button
+              variant="dangerTonal"
+              size="sm"
+              disabled={submitting || Boolean(absenceBusyId)}
+              onClick={(e) => openMarkAbsentSheet(emp, e)}
+            >
+              تغييب
+            </Button>
+          )
         )}
 
         {row.canEmpWrite && emp.currentStatus === 'present' && (
@@ -1261,6 +1503,17 @@ export default function AttendanceView({
                   className="min-h-[48px] flex-1 sm:flex-none bg-[#22A05B] hover:bg-[#1B874B] text-white"
                 >
                   فتح وضع الكشك
+                </Button>
+              )}
+              {canGrantPermission && employees.length > 0 && (
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  icon="verified"
+                  onClick={openGrantPermissionSheet}
+                  className="min-h-[48px] flex-1 sm:flex-none bg-[#FFFFFF] border-[#E5ECE7] text-ink"
+                >
+                  منح إذن فوري
                 </Button>
               )}
               {canWrite && (
@@ -1525,6 +1778,11 @@ export default function AttendanceView({
                                   />
                                   {row.isAutoClosed && (
                                     <Badge tone="accent">إغلاق تلقائي</Badge>
+                                  )}
+                                  {row.activeAbsence && (
+                                    <Badge tone={row.activeAbsenceTone}>
+                                      غائب: {row.activeAbsenceLabel}
+                                    </Badge>
                                   )}
                                   {emp.lateMinutes > 0 && (
                                     <span className="num-ltr text-xs text-warning font-medium">
@@ -1815,21 +2073,64 @@ export default function AttendanceView({
             resolvedActiveEmployee.shiftDurationLabel ||
             formatShiftDurationArabicClient(activeShiftHours);
 
-          const stickyFooter = canWrite ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {(!resolvedActiveEmployee.currentStatus ||
-                resolvedActiveEmployee.currentStatus === 'absent') && (
-                <Button
-                  variant="success"
-                  size="lg"
-                  fullWidth
-                  loading={submitting}
-                  onClick={() => submitAttendance('check_in')}
-                  className="sm:col-span-2"
-                >
-                  تسجيل حضور
-                </Button>
-              )}
+          const activeEmpAbsence =
+            !resolvedActiveEmployee.currentStatus ||
+            resolvedActiveEmployee.currentStatus === 'absent'
+              ? absenceByEmpId.get(resolvedActiveEmployee.id) || null
+              : null;
+
+          const stickyFooter =
+            canWrite || (canMarkAbsent && (!resolvedActiveEmployee.currentStatus || resolvedActiveEmployee.currentStatus === 'absent')) ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(!resolvedActiveEmployee.currentStatus ||
+                  resolvedActiveEmployee.currentStatus === 'absent') && (
+                  <>
+                    {canWrite && (
+                      <Button
+                        variant="success"
+                        size="lg"
+                        fullWidth
+                        loading={submitting}
+                        onClick={() => submitAttendance('check_in')}
+                        className={canMarkAbsent ? '' : 'sm:col-span-2'}
+                      >
+                        تسجيل حضور
+                      </Button>
+                    )}
+                    {canMarkAbsent && (
+                      activeEmpAbsence ? (
+                        <Button
+                          variant="secondary"
+                          size="lg"
+                          fullWidth
+                          loading={absenceBusyId === activeEmpAbsence.id}
+                          onClick={async (e) => {
+                            await handleCancelAbsence(activeEmpAbsence, e);
+                            setActiveEmployee(null);
+                          }}
+                          className={canWrite ? '' : 'sm:col-span-2'}
+                        >
+                          إلغاء الغياب
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="dangerTonal"
+                          size="lg"
+                          fullWidth
+                          disabled={submitting}
+                          onClick={() => {
+                            const emp = resolvedActiveEmployee;
+                            setActiveEmployee(null);
+                            openMarkAbsentSheet(emp);
+                          }}
+                          className={canWrite ? '' : 'sm:col-span-2'}
+                        >
+                          تغييب
+                        </Button>
+                      )
+                    )}
+                  </>
+                )}
 
               {resolvedActiveEmployee.currentStatus === 'present' && (
                 <>
@@ -2580,6 +2881,236 @@ export default function AttendanceView({
         }
         confirmLabel="حذف"
       />
+
+      {/* MODAL 5: Mark Absent BottomSheet */}
+      <BottomSheet
+        open={Boolean(markAbsentTarget && canMarkAbsent)}
+        onClose={() => !markAbsentSubmitting && setMarkAbsentTarget(null)}
+        title="تسجيل غياب موظف"
+        subtitle={
+          markAbsentTarget
+            ? `${markAbsentTarget.name} · ${markAbsentTarget.department || '—'} · ${effectiveDateKey}`
+            : ''
+        }
+        maxWidth="max-w-md"
+        footer={
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button
+              variant="secondary"
+              size="lg"
+              fullWidth
+              disabled={markAbsentSubmitting}
+              onClick={() => setMarkAbsentTarget(null)}
+              className="min-h-[48px]"
+            >
+              إلغاء
+            </Button>
+            <Button
+              variant="danger"
+              size="lg"
+              fullWidth
+              loading={markAbsentSubmitting}
+              onClick={handleConfirmMarkAbsent}
+              className="min-h-[48px]"
+            >
+              تأكيد التغييب
+            </Button>
+          </div>
+        }
+      >
+        {markAbsentTarget && (
+          <form onSubmit={handleConfirmMarkAbsent} className="space-y-4">
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-ink-muted">
+                نوع الغياب
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {ABSENCE_TYPES.map((item) => {
+                  const active = absenceType === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setAbsenceType(item.id)}
+                      className={`min-h-[48px] px-3 py-2 rounded-[var(--g-radius-btn)] border text-xs sm:text-sm font-semibold text-start transition-colors cursor-pointer ${
+                        active
+                          ? item.tone === 'warning'
+                            ? 'bg-warning-bg border-warning text-warning'
+                            : 'bg-danger-bg border-[var(--g-red-border)] text-danger'
+                          : 'bg-[#FFFFFF] border-[#E5ECE7] text-ink hover:border-line-strong'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-ink-muted mb-1">
+                سبب أو ملاحظة (اختياري)
+              </label>
+              <input
+                type="text"
+                value={absenceReason}
+                onChange={(e) => setAbsenceReason(e.target.value)}
+                placeholder="مثلاً: أبلغ قبل الشفت / لم يحضر بدون عذر..."
+                maxLength={280}
+                className="g-input min-h-[48px]"
+              />
+            </div>
+          </form>
+        )}
+      </BottomSheet>
+
+      {/* MODAL 6: Instant Permission Grant BottomSheet */}
+      <BottomSheet
+        open={Boolean(grantSheetOpen && canGrantPermission)}
+        onClose={() => !grantSubmitting && setGrantSheetOpen(false)}
+        title="منح إذن فوري"
+        subtitle={`تسجيل فوري ومعتمد بتاريخ ${effectiveDateKey}`}
+        maxWidth="max-w-md"
+        footer={
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button
+              variant="secondary"
+              size="lg"
+              fullWidth
+              disabled={grantSubmitting}
+              onClick={() => setGrantSheetOpen(false)}
+              className="min-h-[48px]"
+            >
+              إلغاء
+            </Button>
+            <Button
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={grantSubmitting}
+              disabled={!grantEmpId}
+              onClick={handleConfirmGrantPermission}
+              className="min-h-[48px] bg-[#22A05B] hover:bg-[#1B874B] text-white"
+            >
+              اعتماد الإذن ✓
+            </Button>
+          </div>
+        }
+      >
+        <form onSubmit={handleConfirmGrantPermission} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">
+              الموظف
+            </label>
+            <select
+              value={grantEmpId}
+              onChange={(e) => setGrantEmpId(e.target.value)}
+              className="g-input min-h-[48px]"
+            >
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.name} {emp.department ? `(${emp.department})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-ink-muted">
+              نوع الإذن
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {PERMISSION_ACTION_TYPES.map((item) => {
+                const active = grantActionType === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setGrantActionType(item.id)}
+                    className={`min-h-[48px] px-3 py-2 rounded-[var(--g-radius-btn)] border text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#E8F7EE] border-[#22A05B] text-[#166534]'
+                        : 'bg-[#FFFFFF] border-[#E5ECE7] text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    <Icon
+                      name={item.icon}
+                      size={16}
+                      className={active ? 'text-[#22A05B]' : 'text-ink-muted'}
+                    />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {grantActionType === 'break_start' && (
+            <div className="bg-[#E8F7EE]/70 border border-[#E5ECE7] rounded-[var(--g-radius-md)] p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#166534]">
+                <span>مدة البريك المسموحة</span>
+                <span className="num-ltr font-bold">{grantBreakMins} د</span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {BREAK_PRESETS.map((mins) => {
+                  const active = Number(grantBreakMins) === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setGrantBreakMins(mins)}
+                      className={`min-h-[44px] px-3 rounded-[var(--g-radius-btn)] text-xs font-bold border num-ltr transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#22A05B] text-white border-[#22A05B]'
+                          : 'bg-[#FFFFFF] text-ink border-[#E5ECE7]'
+                      }`}
+                    >
+                      {mins} د
+                    </button>
+                  );
+                })}
+                <input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={grantBreakMins}
+                  onChange={(e) => setGrantBreakMins(e.target.value)}
+                  dir="ltr"
+                  aria-label="مدة البريك المخصصة"
+                  className="g-input num-ltr w-20 min-h-[44px] text-center font-bold bg-[#FFFFFF] ms-auto"
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">
+              الوقت (اختياري — اتركه فارغاً للوقت الحالي)
+            </label>
+            <input
+              type="time"
+              value={grantTimeHHMM}
+              onChange={(e) => setGrantTimeHHMM(e.target.value)}
+              dir="ltr"
+              className="g-input num-ltr min-h-[48px]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-ink-muted mb-1">
+              ملاحظة (اختياري)
+            </label>
+            <input
+              type="text"
+              value={grantNote}
+              onChange={(e) => setGrantNote(e.target.value)}
+              placeholder="مثلاً: إذن انصراف مبكر / إذن بريك..."
+              maxLength={280}
+              className="g-input min-h-[48px]"
+            />
+          </div>
+        </form>
+      </BottomSheet>
     </div>
   );
 }

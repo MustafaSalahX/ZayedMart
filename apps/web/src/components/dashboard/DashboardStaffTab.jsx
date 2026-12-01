@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { inferDefaultRoleFromDepartment } from '@zayed-mart/shared';
 import {
   Badge,
   BottomSheet,
@@ -34,6 +35,8 @@ export const DEPARTMENTS_LIST = [
   'أمن',
   'نظافة',
   'كاشير',
+  'خدمة العملاء',
+  'المطبخ والشيفات',
   'منسقي ممرات',
   'ثلاجات وأجبان',
   'مخزن',
@@ -43,6 +46,8 @@ export const DEPARTMENTS_LIST = [
 export const EMPLOYEE_SYSTEM_ROLES = [
   { id: '', label: 'تلقائي حسب القسم' },
   { id: 'cashier', label: 'كاشير' },
+  { id: 'customer_service', label: 'خدمة العملاء' },
+  { id: 'chef', label: 'الشيف / المطبخ' },
   { id: 'manager', label: 'مدير الفرع' },
   { id: 'supervisor', label: 'مشرف الفرع' },
   { id: 'hr', label: 'الموارد البشرية (HR)' },
@@ -55,6 +60,12 @@ export const EMPLOYEE_SYSTEM_ROLES = [
   { id: 'none', label: 'بدون دخول للنظام' },
   { id: 'kiosk', label: 'كشك الحضور' },
 ];
+
+export function suggestRoleForDepartment(department = '', roleTitle = '') {
+  if (department === 'خدمة العملاء') return 'customer_service';
+  if (department === 'المطبخ والشيفات') return 'chef';
+  return inferDefaultRoleFromDepartment(department, roleTitle);
+}
 
 const SHIFT_MODE_OPTIONS = [
   { id: 'standard', label: 'دوام عادي (نهاري)', shortLabel: 'عادي', tone: 'neutral' },
@@ -92,7 +103,68 @@ function resolveShiftHours(mode, start, end, explicitHours) {
   return computeShiftDurationHoursClient(start, end);
 }
 
-const SWATCH_COLORS = Object.values(ROLE_DEFAULT_COLORS);
+const SWATCH_COLORS = Array.from(
+  new Set([...Object.values(ROLE_DEFAULT_COLORS), '#0284C7', '#EA580C', '#22A05B'])
+);
+
+/**
+ * Shared preset color swatches picker with live RoleAvatar preview.
+ */
+function AvatarColorPicker({
+  label = 'لون البطاقة والمظهر',
+  value,
+  onChange,
+  previewName = '',
+  previewAvatarUrl = '',
+  previewRole = '',
+}) {
+  const activeColor = value || SWATCH_COLORS[2] || '#22A05B';
+  return (
+    <div className="pt-2.5 border-t border-line space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="block text-xs font-medium text-ink-muted">{label}</span>
+        {previewName ? (
+          <div className="flex items-center gap-2">
+            <RoleAvatar
+              src={previewAvatarUrl || ''}
+              name={previewName}
+              role={previewRole || ''}
+              color={activeColor}
+              preset="initials_gradient"
+              size="sm"
+              shape="circle"
+            />
+            <span className="text-[11px] text-ink-muted">معاينة حية</span>
+          </div>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {SWATCH_COLORS.map((c) => {
+          const isSelected = activeColor === c;
+          return (
+            <button
+              key={c}
+              type="button"
+              onClick={() => onChange(c)}
+              aria-label={`اللون ${c}`}
+              aria-pressed={isSelected}
+              className="w-11 h-11 rounded-full flex items-center justify-center bg-transparent hover:bg-surface-2 cursor-pointer"
+            >
+              <span
+                style={{ backgroundColor: c }}
+                className={`w-6 h-6 rounded-full inline-flex items-center justify-center ${
+                  isSelected ? 'ring-2 ring-offset-2 ring-[var(--g-primary)]' : ''
+                }`}
+              >
+                {isSelected && <Icon name="check" size={12} className="text-white" />}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Detoxed Staff Directory & Management Tab (`الموظفون`).
@@ -585,7 +657,14 @@ export default function DashboardStaffTab({
                   </label>
                   <select
                     value={empDept}
-                    onChange={(e) => setEmpDept(e.target.value)}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      const prevSuggested = suggestRoleForDepartment(empDept, empRole);
+                      setEmpDept(nextDept);
+                      if (!empSystemRole || empSystemRole === prevSuggested) {
+                        setEmpSystemRole(suggestRoleForDepartment(nextDept, empRole));
+                      }
+                    }}
                     className="g-input"
                   >
                     {DEPARTMENTS_LIST.map((d) => (
@@ -807,31 +886,13 @@ export default function DashboardStaffTab({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-line">
-                <span className="block text-xs font-medium text-ink-muted mb-1.5">
-                  اللون
-                </span>
-                <div className="flex flex-wrap items-center gap-1">
-                  {SWATCH_COLORS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setEmpColor(c)}
-                      aria-label={`اللون ${c}`}
-                      className="w-11 h-11 rounded-full flex items-center justify-center bg-transparent hover:bg-surface-2 cursor-pointer"
-                    >
-                      <span
-                        style={{ backgroundColor: c }}
-                        className={`w-6 h-6 rounded-full ${
-                          empColor === c
-                            ? 'ring-2 ring-offset-2 ring-[var(--g-primary)]'
-                            : ''
-                        }`}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <AvatarColorPicker
+                label="لون البطاقة والمظهر"
+                value={empColor}
+                onChange={setEmpColor}
+                previewName={empName.trim() || 'موظف جديد'}
+                previewRole={empSystemRole || suggestRoleForDepartment(empDept, empRole)}
+              />
             </form>
           ) : (
             <form onSubmit={handleAddBulk} className="space-y-3">
@@ -842,7 +903,14 @@ export default function DashboardStaffTab({
                   </label>
                   <select
                     value={empDept}
-                    onChange={(e) => setEmpDept(e.target.value)}
+                    onChange={(e) => {
+                      const nextDept = e.target.value;
+                      const prevSuggested = suggestRoleForDepartment(empDept, empRole);
+                      setEmpDept(nextDept);
+                      if (!empSystemRole || empSystemRole === prevSuggested) {
+                        setEmpSystemRole(suggestRoleForDepartment(nextDept, empRole));
+                      }
+                    }}
                     className="g-input"
                   >
                     {DEPARTMENTS_LIST.map((d) => (
@@ -1037,6 +1105,23 @@ export default function DashboardStaffTab({
                 />
               </div>
             </div>
+
+            <AvatarColorPicker
+              label="لون البطاقة والمظهر"
+              value={editingEmployee.avatar_color || SWATCH_COLORS[2]}
+              onChange={(c) =>
+                setEditingEmployee((p) => ({ ...p, avatar_color: c }))
+              }
+              previewName={editingEmployee.name || 'موظف'}
+              previewAvatarUrl={editingEmployee.avatar_url || ''}
+              previewRole={
+                editingEmployee.system_role ||
+                suggestRoleForDepartment(
+                  editingEmployee.department,
+                  editingEmployee.role_title
+                )
+              }
+            />
 
             <div className="space-y-2.5 pt-2 border-t border-line">
               <div className="flex items-center justify-between text-xs text-ink-muted">

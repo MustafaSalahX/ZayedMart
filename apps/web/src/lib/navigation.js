@@ -10,8 +10,11 @@ export const TAB_DEFAULT_ORDER = [
   'dashboard',
   'my_attendance',
   'attendance',
+  'requests',
   'hr',
   'payroll',
+  'chef',
+  'customer_service',
   'shortages',
   'schedule',
   'trucks',
@@ -33,6 +36,8 @@ export const ROLE_ARABIC_SHORT = Object.freeze({
   hall: 'الصالة',
   warehouse: 'المخزن',
   delivery: 'الدليفري',
+  customer_service: 'خدمة العملاء',
+  chef: 'الشيف',
   kiosk: 'الكشك',
 });
 
@@ -48,6 +53,8 @@ export const ROLE_ARABIC_FULL = Object.freeze({
   hall: 'عمال الصالة',
   warehouse: 'أمين المخزن',
   delivery: 'الدليفري',
+  customer_service: 'خدمة العملاء',
+  chef: 'الشيف / المطبخ',
   kiosk: 'كشك العمال',
 });
 
@@ -63,6 +70,8 @@ export const ROLE_ICONS = Object.freeze({
   hall: 'shopping_basket',
   warehouse: 'warehouse',
   delivery: 'two_wheeler',
+  customer_service: 'support_agent',
+  chef: 'skillet',
   kiosk: 'touch_app',
 });
 
@@ -78,6 +87,8 @@ export const ROLE_DEFAULT_COLORS = Object.freeze({
   hall: '#007B83',
   warehouse: '#8430CE',
   delivery: '#C26401',
+  customer_service: '#0284C7',
+  chef: '#EA580C',
   kiosk: '#4E5661',
 });
 
@@ -145,6 +156,11 @@ export function getRoleCapabilities(permissions = [], role = '') {
   const canWriteAttendance = hasPermission(permissions, role, 'attendance:write');
   const canSelfAttendance = hasPermission(permissions, role, 'attendance:self');
   const canReadAttendance = hasPermission(permissions, role, 'attendance:read');
+  const canMarkAbsent = hasPermission(permissions, role, 'attendance:mark_absent');
+  const canChef = hasAnyPermission(permissions, role, ['chef:read', 'chef:write']);
+  const canWriteChef = hasPermission(permissions, role, 'chef:write');
+  const canCustomerService = hasAnyPermission(permissions, role, ['cs:read', 'cs:write']);
+  const canWriteCustomerService = hasPermission(permissions, role, 'cs:write');
   const canShortages = hasAnyPermission(permissions, role, [
     'shortages:read',
     'shortages:write',
@@ -213,6 +229,11 @@ export function getRoleCapabilities(permissions = [], role = '') {
     canWriteAttendance,
     canSelfAttendance,
     canReadAttendance,
+    canMarkAbsent,
+    canChef,
+    canWriteChef,
+    canCustomerService,
+    canWriteCustomerService,
     canQr: canWriteAttendance,
     canShortages,
     canWriteShortages,
@@ -285,7 +306,7 @@ export function buildNavTabs({
 
   if (caps.canAttendance) {
     const pendingReqCount =
-      caps.canApproveRequests || caps.canHrReview
+      !caps.canApproveRequests && caps.canHrReview
         ? Number(summary?.pendingAttendanceRequestsCount || 0)
         : 0;
     const cctvAlertCount = caps.canVerify
@@ -303,6 +324,21 @@ export function buildNavTabs({
       count: (summary?.presentCount || 0) + (summary?.onBreakCount || 0),
       alertCount,
       badge: alertCount,
+      badgeTone: 'bg-danger-solid text-on-danger',
+    });
+  }
+
+  if (caps.canApproveRequests) {
+    const pendingReqCount = Number(summary?.pendingAttendanceRequestsCount || 0);
+    tabs.push({
+      id: 'requests',
+      label: 'الطلبات',
+      shortLabel: 'الطلبات',
+      fullLabel: 'طلبات الحضور والإذن',
+      icon: 'how_to_reg',
+      count: 0,
+      alertCount: pendingReqCount,
+      badge: pendingReqCount,
       badgeTone: 'bg-danger-solid text-on-danger',
     });
   }
@@ -333,6 +369,36 @@ export function buildNavTabs({
       alertCount: 0,
       badge: 0,
       badgeTone: 'bg-primary-solid text-on-primary',
+    });
+  }
+
+  if (caps.canChef) {
+    const openChefTasksCount = Number(summary?.openChefTasksCount || 0);
+    tabs.push({
+      id: 'chef',
+      label: 'المطبخ',
+      shortLabel: 'المطبخ',
+      fullLabel: 'المطبخ والتحضير',
+      icon: 'skillet',
+      count: openChefTasksCount,
+      alertCount: 0,
+      badge: openChefTasksCount,
+      badgeTone: 'bg-primary-solid text-on-primary',
+    });
+  }
+
+  if (caps.canCustomerService) {
+    const openCsTicketsCount = Number(summary?.openCsTicketsCount || 0);
+    tabs.push({
+      id: 'customer_service',
+      label: 'العملاء',
+      shortLabel: 'العملاء',
+      fullLabel: 'خدمة العملاء',
+      icon: 'support_agent',
+      count: openCsTicketsCount,
+      alertCount: openCsTicketsCount,
+      badge: openCsTicketsCount,
+      badgeTone: 'bg-warning-solid text-on-warning',
     });
   }
 
@@ -451,6 +517,8 @@ export function getPreferredAllowedTab(role = '', permissions = []) {
   const caps = getRoleCapabilities(permissions, role);
   if (role === 'hr' && caps.canHrReview) return 'hr';
   if (role === 'accountant' && caps.canPayrollRead) return 'payroll';
+  if (role === 'chef' && caps.canChef) return 'chef';
+  if (role === 'customer_service' && caps.canCustomerService) return 'customer_service';
   if (
     (role === 'owner' || role === 'manager' || role === 'supervisor') &&
     caps.canDashboard
@@ -473,7 +541,10 @@ export function getPreferredAllowedTab(role = '', permissions = []) {
   if (caps.canDashboard) return 'dashboard';
   if (caps.canHrReview) return 'hr';
   if (caps.canPayrollRead) return 'payroll';
+  if (caps.canChef) return 'chef';
+  if (caps.canCustomerService) return 'customer_service';
   if (caps.canAttendance) return 'attendance';
+  if (caps.canApproveRequests) return 'requests';
   if (caps.canSelfRequest) return 'my_attendance';
   if (caps.canShortages) return 'shortages';
   if (caps.canSchedule) return 'schedule';
