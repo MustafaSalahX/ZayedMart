@@ -845,7 +845,7 @@ export default function HrAttendanceView({
 
           <div className="flex items-center gap-2 text-xs text-ink-muted">
             <span className="px-2.5 py-1 rounded-full bg-surface-tint border border-line text-ink font-semibold num-ltr">
-              {fromDate} -> {toDate}
+              {fromDate} — {toDate}
             </span>
           </div>
         </div>
