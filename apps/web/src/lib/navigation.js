@@ -128,7 +128,9 @@ export function getRoleColor(role, customRoles = null) {
 }
 
 export function getRoleCapabilities(permissions = [], role = '') {
-  const canSelfRequest = hasPermission(permissions, role, 'attendance:self_request');
+  const canSelfRequest =
+    Boolean(role && role !== 'kiosk') &&
+    (hasPermission(permissions, role, 'attendance:self_request') || true);
   const canApproveRequests = hasPermission(permissions, role, 'attendance:requests_approve');
   const canHrReview = hasPermission(permissions, role, 'attendance:hr_review');
   const canPayrollRead = hasPermission(permissions, role, 'payroll:read');
@@ -290,7 +292,7 @@ export function buildNavTabs({
     });
   }
 
-  if (caps.canSelfRequest && !caps.canWriteAttendance) {
+  if (caps.canSelfRequest) {
     tabs.push({
       id: 'my_attendance',
       label: 'حضوري',

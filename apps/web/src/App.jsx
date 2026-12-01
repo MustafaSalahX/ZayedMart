@@ -815,7 +815,7 @@ export default function App() {
     showToast,
   ]);
 
-  const canSelfRequest = hasPermission(permissions, role, 'attendance:self_request');
+  const canSelfRequest = Boolean(role && role !== 'kiosk');
   const canApproveRequests = hasPermission(permissions, role, 'attendance:requests_approve');
   const canHrReview = hasPermission(permissions, role, 'attendance:hr_review');
   const canPayrollRead = hasPermission(permissions, role, 'payroll:read');

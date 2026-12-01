@@ -76,7 +76,6 @@ export class AttendanceRequestsController {
   }
 
   @Post()
-  @RequirePermission('attendance:self_request')
   async createRequest(
     @Body() body: any,
     @CurrentAuth() auth: AuthContext,
@@ -84,6 +83,9 @@ export class AttendanceRequestsController {
     @Res() res: Response
   ) {
     try {
+      if (auth.user.role === 'kiosk') {
+        return res.status(403).json({ error: 'هذه الصفحة غير متاحة لوضع الكشك' });
+      }
       const emp = await this.resolveEmployeeForSelf(auth);
       if (!emp) {
         return res.status(400).json({
@@ -260,9 +262,11 @@ export class AttendanceRequestsController {
   }
 
   @Get('mine')
-  @RequirePermission('attendance:self_request')
   async getMyRequests(@CurrentAuth() auth: AuthContext, @Res() res: Response) {
     try {
+      if (auth.user.role === 'kiosk') {
+        return res.status(403).json({ error: 'هذه الصفحة غير متاحة لوضع الكشك' });
+      }
       const emp = await this.resolveEmployeeForSelf(auth);
       if (!emp) {
         return res.json({
@@ -792,7 +796,6 @@ export class AttendanceRequestsController {
 
   @Post(':id/cancel')
   @HttpCode(200)
-  @RequirePermission('attendance:self_request')
   async cancelRequest(
     @Param('id') id: string,
     @CurrentAuth() auth: AuthContext,
@@ -800,6 +803,9 @@ export class AttendanceRequestsController {
     @Res() res: Response
   ) {
     try {
+      if (auth.user.role === 'kiosk') {
+        return res.status(403).json({ error: 'هذه الصفحة غير متاحة لوضع الكشك' });
+      }
       const reqRow = await this.db.queryOne<any>(
         'SELECT * FROM attendance_requests WHERE id = ? LIMIT 1',
         [id]

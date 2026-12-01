@@ -948,4 +948,77 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     const rollEmp = rollCallRes.json.rows.find((r) => r.id === chefEmpId);
     assert.equal(rollEmp?.avatar_color, newColor);
   });
+
+  it('9. allows ALL non-kiosk roles & users (including custom roles) to access /api/attendance-requests/mine while blocking kiosk (403)', async () => {
+    const roleTokens = [
+      ['owner', ownerToken],
+      ['manager', managerToken],
+      ['supervisor', supervisorToken],
+      ['hr', hrToken],
+      ['security', securityToken],
+      ['cctv', cctvToken],
+      ['cashier', cashierToken],
+      ['chef', chefToken],
+      ['customer_service', csToken],
+    ];
+    for (const [roleName, token] of roleTokens) {
+      const mineRes = await api('/api/attendance-requests/mine', 'GET', undefined, token);
+      assert.equal(mineRes.status, 200, `${roleName} must be allowed on /api/attendance-requests/mine`);
+      assert.equal(mineRes.json.ok, true);
+    }
+
+    // Create custom role WITHOUT attendance:self_request permission and verify user can STILL access حضوري
+    const customRoleRes = await api(
+      '/api/rbac/roles',
+      'POST',
+      {
+        id: 'qc_v6_role',
+        label: 'مراقب جودة',
+        short_label: 'جودة',
+        description: 'دور مخصص للتحقق من فتح حضوري لجميع الأدوار',
+        icon: 'badge',
+        color: '#0F766E',
+        permissions: ['shortages:read', 'notes:read'],
+      },
+      ownerToken
+    );
+    assert.equal(customRoleRes.status, 201);
+
+    const customUserRes = await api(
+      '/api/rbac/users',
+      'POST',
+      {
+        username: 'qc_user_v6',
+        password: '456',
+        display_name: 'مراقب جودة 6',
+        role: 'qc_v6_role',
+      },
+      ownerToken
+    );
+    assert.equal(customUserRes.status, 201);
+    const customLogin = await api('/api/auth/login', 'POST', {
+      username: 'qc_user_v6',
+      password: '456',
+    });
+    assert.equal(customLogin.status, 200);
+    const customMine = await api(
+      '/api/attendance-requests/mine',
+      'GET',
+      undefined,
+      customLogin.json.token
+    );
+    assert.equal(customMine.status, 200);
+    assert.equal(customMine.json.ok, true);
+
+    // Kiosk terminal stays blocked from personal self-request page
+    const kioskLock = await api('/api/auth/lock-to-kiosk', 'POST', {}, securityToken);
+    assert.equal(kioskLock.status, 200);
+    const kioskMine = await api(
+      '/api/attendance-requests/mine',
+      'GET',
+      undefined,
+      kioskLock.json.token
+    );
+    assert.equal(kioskMine.status, 403);
+  });
 });

@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/App.jsx": {
-    "mtime": 1796119140.5846763,
-    "seen": 1796119902.0102131,
-    "ast_hash": "c39dde5c4ca66852c746f5ba30b25c31",
+    "mtime": 1796120647.0449889,
+    "seen": 1796120937.6096716,
+    "ast_hash": "841115d8bd4267b7c447909d09f9c497",
     "semantic_hash": ""
   },
   "apps/web/src/components/AdminDashboard.jsx": {
@@ -1362,9 +1362,9 @@
     "semantic_hash": ""
   },
   "apps/web/src/lib/navigation.js": {
-    "mtime": 1796119140.596918,
-    "seen": 1796119902.055634,
-    "ast_hash": "a8dd7b576dcc10c0c312234f17790e23",
+    "mtime": 1796120639.1745741,
+    "seen": 1796120937.6437335,
+    "ast_hash": "aa31e42fc923d255c19457a6681a136d",
     "semantic_hash": ""
   },
   "apps/web/src/lib/themeContext.jsx": {
@@ -1464,9 +1464,9 @@
     "semantic_hash": ""
   },
   "apps/api/src/attendance/attendance-requests.controller.ts": {
-    "mtime": 1796118243.0398502,
-    "seen": 1796119901.9941363,
-    "ast_hash": "debb33c2e6dd5368a5b4a831e7e5f604",
+    "mtime": 1796120690.3123248,
+    "seen": 1796120937.588095,
+    "ast_hash": "bb123c1ddc0795d9566c7a26ef3b15ed",
     "semantic_hash": ""
   },
   "apps/api/src/database/schema-v5.ts": {
@@ -1632,9 +1632,9 @@
     "semantic_hash": ""
   },
   "apps/api/test/v6-enterprise.test.mjs": {
-    "mtime": 1796119681.6623015,
-    "seen": 1796119902.0031307,
-    "ast_hash": "2a23467a74f538ae2a19f7c22adeff71",
+    "mtime": 1796120868.5675783,
+    "seen": 1796120937.6034012,
+    "ast_hash": "ad3d435ebe01e9730d75a8bb7e046e9e",
     "semantic_hash": ""
   },
   "apps/web/src/components/ChefKitchenView.jsx": {
