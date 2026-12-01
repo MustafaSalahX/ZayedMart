@@ -22,6 +22,7 @@ import {
 
 const BREAK_DURATIONS = [15, 30, 45, 60];
 const BREAK_REASONS = ['غداء', 'صلاة', 'استراحة', 'ظرف طارئ'];
+const EXTRA_SHIFT_REASONS = ['شفت ثاني / مسائي', 'عمل إضافي', 'تغطية زميل', 'عودة للعمل'];
 
 const REQUEST_TYPE_META = {
   check_in: { label: 'طلب حضور', icon: 'how_to_reg', tone: 'success' },
@@ -265,6 +266,8 @@ export default function MyAttendanceView({
   );
   const [selectedBreakReason, setSelectedBreakReason] = useState('غداء');
   const [breakNote, setBreakNote] = useState('');
+  const [selectedExtraReason, setSelectedExtraReason] = useState('شفت ثاني / مسائي');
+  const [extraShiftNote, setExtraShiftNote] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const mountedRef = useRef(true);
@@ -408,21 +411,29 @@ export default function MyAttendanceView({
     'فريق العمل';
   const todayArabicDate = useMemo(() => formatCairoTodayArabic(), []);
 
-  async function submitSelfRequest(requestType) {
+  async function submitSelfRequest(requestType, overrides = null) {
     if (submittingType || !employee || pendingRequest) return;
     setSubmittingType(requestType);
     try {
-      const payload = { request_type: requestType };
+      const payload = { request_type: requestType, ...(overrides || {}) };
       if (requestType === 'break_start') {
         payload.requested_break_minutes = Number(selectedBreakMinutes) || Number(maxBreakMinutes) || 30;
         payload.break_reason = selectedBreakReason;
         if (breakNote.trim()) payload.employee_note = breakNote.trim();
+      } else if (requestType === 'check_in' && payload.is_extra_shift && !payload.employee_note) {
+        const composed = [selectedExtraReason, extraShiftNote.trim()].filter(Boolean).join(' — ');
+        if (composed) payload.employee_note = composed;
       }
       const res = await apiRequest('/api/attendance-requests', 'POST', payload);
       playSuccessChime(requestType === 'check_out' ? 'out' : 'in');
       const label = REQUEST_TYPE_META[requestType]?.label || 'الطلب';
-      onToast?.(`تم إرسال ${label} للأمن بنجاح`);
+      onToast?.(
+        payload.is_extra_shift
+          ? 'تم إرسال طلب حضور الشفت الثاني للأمن بنجاح'
+          : `تم إرسال ${label} للأمن بنجاح`
+      );
       if (requestType === 'break_start') setBreakNote('');
+      if (requestType === 'check_in' && payload.is_extra_shift) setExtraShiftNote('');
       if (res?.ok) {
         await loadMine({ silent: true });
       }
@@ -449,19 +460,22 @@ export default function MyAttendanceView({
     }
   }
 
-  const canTapCheckIn =
-    Boolean(employee) &&
-    !pendingRequest &&
-    !isOpen &&
-    nextCheckInAvailability?.canCheckIn !== false;
+  const isPostCheckoutExtraShift = Boolean(
+    employee &&
+      !isOpen &&
+      (shiftState?.canRequestExtraShift ||
+        shiftState?.latestLog?.action_type === 'check_out' ||
+        nextCheckInAvailability?.canCheckIn === false)
+  );
+  const canTapCheckIn = Boolean(employee) && !pendingRequest && !isOpen;
   const canTapBreakStart = Boolean(employee) && !pendingRequest && isOpen && !isOnBreak;
   const canTapBreakEnd = Boolean(employee) && !pendingRequest && isOpen && isOnBreak;
   const canTapCheckOut = Boolean(employee) && !pendingRequest && isOpen;
 
   const shiftScheduleSummary =
     shiftMode === 'shift_24h' || durationHours === 24
-      ? `شفت ${formatShiftDurationArabic(durationHours)} · يبدأ ${shiftStart}`
-      : `شفت ${formatShiftDurationArabic(durationHours)} · ${shiftStart} – ${shiftEnd}`;
+      ? `شفت ${formatShiftDurationArabic(durationHours)} · يبدأ ${formatTimeArabic(shiftStart)}`
+      : `شفت ${formatShiftDurationArabic(durationHours)} · ${formatShiftRangeArabic(shiftStart, shiftEnd)}`;
 
   return (
     <div className="space-y-5 max-w-3xl mx-auto">
@@ -689,43 +703,98 @@ export default function MyAttendanceView({
 
           {/* 3 State-Aware 1-Tap Action Cards */}
           <div className="grid grid-cols-1 gap-3">
-            {/* 1. Check-In Card */}
-            <Card padding="md" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className={`w-12 h-12 rounded-[var(--g-radius-md)] flex items-center justify-center shrink-0 ${
-                    canTapCheckIn
-                      ? 'bg-primary-container text-[#22A05B]'
-                      : 'bg-surface-2 text-ink-muted'
-                  }`}
-                >
-                  <Icon name="how_to_reg" size={24} filled={canTapCheckIn} />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-base font-bold text-ink">طلب حضور</div>
-                  <div className="text-xs text-ink-muted mt-0.5">
-                    {isOpen
-                      ? 'تم تسجيل حضورك في الوردية الحالية'
-                      : nextCheckInAvailability?.canCheckIn === false
-                      ? nextCheckInAvailability?.lockReasonArabic ||
-                        `يفتح الشفت القادم ${nextCheckInAvailability?.windowOpenTimeStr || shiftStart}`
-                      : 'سجّل لحظة وصولك ليقوم الأمن بتأكيدها مباشرة'}
+            {/* 1. Check-In Card (supports normal Check-In AND 2nd/Extra Shift Request after Check-Out) */}
+            <Card padding="md" className="space-y-3.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-12 h-12 rounded-[var(--g-radius-md)] flex items-center justify-center shrink-0 ${
+                      canTapCheckIn
+                        ? 'bg-primary-container text-[#22A05B]'
+                        : 'bg-surface-2 text-ink-muted'
+                    }`}
+                  >
+                    <Icon name="how_to_reg" size={24} filled={canTapCheckIn} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-base font-bold text-ink">
+                        {isPostCheckoutExtraShift ? 'طلب حضور (شفت ثاني / إضافي)' : 'طلب حضور'}
+                      </span>
+                      {isPostCheckoutExtraShift && (
+                        <Badge tone="accent">بعد الانصراف</Badge>
+                      )}
+                    </div>
+                    <div className="text-xs text-ink-muted mt-0.5">
+                      {isOpen
+                        ? 'تم تسجيل حضورك في الوردية الحالية'
+                        : pendingRequest
+                        ? 'يوجد طلب معلق حالياً بانتظار المراجعة'
+                        : isPostCheckoutExtraShift
+                        ? 'انصرفت من شفتك السابق — يمكنك إرسال طلب حضور شفت ثاني ليؤكده الأمن فوراً'
+                        : 'سجّل لحظة وصولك ليقوم الأمن بتأكيدها مباشرة'}
+                    </div>
                   </div>
                 </div>
+
+                <Button
+                  variant="primary"
+                  size="lg"
+                  icon="how_to_reg"
+                  iconFilled
+                  loading={submittingType === 'check_in'}
+                  disabled={!canTapCheckIn || Boolean(submittingType && submittingType !== 'check_in')}
+                  onClick={() =>
+                    submitSelfRequest(
+                      'check_in',
+                      isPostCheckoutExtraShift
+                        ? {
+                            is_extra_shift: true,
+                            employee_note: [selectedExtraReason, extraShiftNote.trim()]
+                              .filter(Boolean)
+                              .join(' — '),
+                          }
+                        : null
+                    )
+                  }
+                  className="min-h-[48px] sm:min-w-[180px] w-full sm:w-auto shrink-0"
+                >
+                  {isPostCheckoutExtraShift ? 'إرسال طلب شفت ثاني' : 'طلب حضور'}
+                </Button>
               </div>
 
-              <Button
-                variant="primary"
-                size="lg"
-                icon="how_to_reg"
-                iconFilled
-                loading={submittingType === 'check_in'}
-                disabled={!canTapCheckIn || Boolean(submittingType && submittingType !== 'check_in')}
-                onClick={() => submitSelfRequest('check_in')}
-                className="min-h-[48px] sm:min-w-[170px] w-full sm:w-auto shrink-0"
-              >
-                طلب حضور
-              </Button>
+              {isPostCheckoutExtraShift && canTapCheckIn && (
+                <div className="pt-3 border-t border-line space-y-2.5">
+                  <div className="text-[11px] font-medium text-ink-muted">سبب الحضور الإضافي</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EXTRA_SHIFT_REASONS.map((reason) => {
+                      const active = selectedExtraReason === reason;
+                      return (
+                        <button
+                          key={reason}
+                          type="button"
+                          onClick={() => setSelectedExtraReason(reason)}
+                          className={`min-h-[40px] px-3 py-1.5 rounded-full text-xs font-semibold border transition-[background-color,color,border-color] duration-150 cursor-pointer ${
+                            active
+                              ? 'bg-[#E8F7EE] text-[#146C2E] border-[#22A05B]'
+                              : 'bg-surface-2 text-ink-muted border-line hover:text-ink'
+                          }`}
+                        >
+                          {reason}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={extraShiftNote}
+                    onChange={(e) => setExtraShiftNote(e.target.value)}
+                    placeholder="ملاحظة إضافية للشفت الثاني (اختياري)..."
+                    className="g-input w-full text-sm min-h-[44px]"
+                    maxLength={200}
+                  />
+                </div>
+              )}
             </Card>
 
             {/* 2. Break Request / Return From Break Card */}

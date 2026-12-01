@@ -429,6 +429,10 @@ export default function RequestsGateView({
                           {req.employee_name || 'موظف'}
                         </span>
                         <Badge tone={typeMeta.tone}>{typeMeta.label}</Badge>
+                        {req.request_type === 'check_in' &&
+                          String(req.employee_note || '').includes('[شفت ثاني]') && (
+                            <Badge tone="accent">شفت ثاني</Badge>
+                          )}
                       </div>
 
                       <div className="text-xs text-ink-muted mt-0.5 flex items-center gap-2 flex-wrap">

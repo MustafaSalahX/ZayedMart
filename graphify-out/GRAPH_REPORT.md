@@ -1,17 +1,17 @@
 # Graph Report - ZayedMart  (2026-12-01)
 
 ## Corpus Check
-- 252 files · ~411,622 words
+- 252 files · ~412,725 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 43 file(s) not represented in the graph (top: .xml 10, .ttf 7, (none) 5)
 
 ## Summary
-- 3833 nodes · 10869 edges · 173 communities (128 shown, 45 thin omitted)
-- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 704 edges (avg confidence: 0.86)
+- 3834 nodes · 10873 edges · 180 communities (129 shown, 51 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 706 edges (avg confidence: 0.86)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `c9f650be`
+- Built from commit: `42abd0ef`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -22,24 +22,24 @@
 - setLiveState
 - core.py
 - modern-screenshot.umd.js
-- excelExport.js
+- exportUtils.js
 - el
 - initPageChat
 - vite.config.js
 - manifest.json
 - .createTicket
-- database.service.ts
+- app.module.ts
 - api/package.json
 - themeContext.jsx
-- RequireAnyPermission
+- .broadcastStoreUpdate
 - UI/UX Pro Max - Design Intelligence
 - .getWeekSchedule
 - initGlobalBar
 - scripts
 - RequirePermission
 - AttendanceView
-- exportUtils.js
-- useThemeArchitecture
+- AdminReportsPanel
+- BottomSheet
 - AuthContext
 - Frontend Design (Distinctive, Production-Grade)
 - AttendanceView.jsx
@@ -47,17 +47,16 @@
 - mountSvelteComponentVariant
 - new-work.md
 - build-apk.js
-- .getCalendar
 - Responsive Design
 - package.json
 - live.md
 - document.md
 - handleManualEditActivity
-- formatTimeArabic
+- DashboardActivityFeed.jsx
 - web/package.json
 - with
 - onboard.md
-- playSuccessChime
+- ShortagesView.jsx
 - Operate mode depth (and Read notes)
 - The Toolkit
 - CurrentAuth
@@ -73,7 +72,7 @@
 - Handle `generate`
 - createLiveBrowserDomHelpers
 - tasks
-- Button
+- database.service.ts
 - React/React Native Component Scaffolding
 - Generate Report
 - New visual work
@@ -100,12 +99,12 @@
 - MyAttendanceView.jsx
 - Shape
 - vercel.json
-- .createMessage
+- DatabaseService
 - MainActivity
 - GroupedList
 - Android platform
 - Persona-Based Design Testing
-- openWhatsAppShare
+- schedules.module.ts
 - ui/index.js
 - Generate Report
 - Cognitive Load Assessment
@@ -123,38 +122,54 @@
 - payrollExport.js
 - Heuristics Scoring Guide
 - sw.js
-- SecurityRequestsQueue
+- AuthContext
 - ZayedMart 6.0 — عقود الـ API
 - ZayedMart 6.0 — المخطط العام (Enterprise Upgrade Overview)
 - RbacSecurityPanel
 - OdooService
-- Diagnostic Scan
-- Visualize: Direction Comps & Asset Production
+- rbac.module.ts
+- .recordAuditLog
 - TeamChatView.jsx
 - .execute
 - vite.config.js
 - MyProfileView.jsx
-- Adaptation Strategies
-- Command guidance
-- .approveRequest
+- settings.module.ts
+- realtime.service.ts
+- getClientIp
 - .updateEmployeeRate
 - schema-v5.ts
 - DashboardStaffTab.jsx
-- Phase 3 — Employee Self-Request Attendance & Security/CCTV Approval Flow
+- .resolveShiftReview
 - .queryOne
+- ChefKitchenView.jsx
+- AdminDashboard.jsx
 - ScheduleView
 - SettingsRoleAccountsSection.jsx
+- SettingsSecuritySection
+- ZayedMart V2 — Operational Cockpit & Anti-AI Detox UI/UX Architecture (`UI_UX_ARCHITECTURE.md`)
 - .syncAttendance
+- Responsive Design
 - Phase 2 — Dynamic RBAC Role Builder + HR & Accountant Modules
+- Impeccable Documenter
 - ZayedMart Enterprise 5.0 — Master Plan Index
 - Phase 6 — Budget Android 60fps Performance & 1-Tap Kiosk Flow
 - Phase 7 — 10-Agent Swarm Execution & QA Verification Plan
-- hasPermission
+- fetchBootstrap
+- ProfileController
+- ZayedMart Operations Platform — Product Overview
 - 04-PHASE-4-FULL-EMPLOYEE-PROFILE-HUB.md
 - 05-PHASE-5-STITCH-DESIGN-SYSTEM-UX.md
 - 03-ui-ux-spec.md
+- @capacitor/android@^8.6.0
 - react
+- exceljs
 - ScheduleShiftsTab.jsx
+- @phosphor-icons/react
+- @radix-ui/react-dropdown-menu
+- .approveRequest
+- @radix-ui/react-tabs
+- @zayed-mart/shared@*
+- copyTextSafe
 
 ## God Nodes (most connected - your core abstractions)
 1. `apiRequest()` - 202 edges
@@ -169,21 +184,21 @@
 10. `formatTimeArabic()` - 65 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Workflow Summary` --references--> `RealtimeService`  [INFERRED]
-  docs/master-plan/03-PHASE-3-SELF-REQUEST-APPROVAL-FLOW.md → apps/api/src/realtime/realtime.service.ts
 - `4. Navigation & Adaptive Chrome (`lib/navigation.js`, `ShadcnSidebar.jsx`, `TopBar.jsx`, `BottomNav.jsx`)` --references--> `buildNavTabs()`  [INFERRED]
   docs/UI_UX_ARCHITECTURE.md → apps/web/src/lib/navigation.js
 - `1. The 10 Iron Laws of ZayedMart V2 (Anti-AI Detox Constitution)` --references--> `useThemeArchitecture()`  [INFERRED]
   docs/UI_UX_ARCHITECTURE.md → apps/web/src/lib/themeContext.jsx
 - `6. Component Authoring Guardrails` --references--> `cn()`  [INFERRED]
   docs/THEMES_DESIGN_SYSTEM.md → apps/web/src/lib/utils.js
-- `8. Detoxed Operational Views Summary` --references--> `ProofUploader()`  [INFERRED]
-  docs/UI_UX_ARCHITECTURE.md → apps/web/src/components/ProofUploader.jsx
+- `Core Engineering Invariants` --references--> `normalizeServerTheme()`  [INFERRED]
+  docs/THEMES_DESIGN_SYSTEM.md → apps/api/src/database/database.service.ts
+- `Workflow Summary` --references--> `RealtimeService`  [INFERRED]
+  docs/master-plan/03-PHASE-3-SELF-REQUEST-APPROVAL-FLOW.md → apps/api/src/realtime/realtime.service.ts
 
 ## Import Cycles
 - None detected.
 
-## Communities (173 total, 45 thin omitted)
+## Communities (180 total, 51 thin omitted)
 
 ### Community 0 - "live-browser.js"
 Cohesion: 0.03
@@ -194,8 +209,8 @@ Cohesion: 0.06
 Nodes (81): applyParamDefaults(), applyPlaceholderDimensions(), applySavedSessionMeta(), clampVariantIndex(), clearHandled(), closedClipPath(), commitAcceptedVariantToDom(), completeParameterGenerationIfReady() (+73 more)
 
 ### Community 2 - "useWalkieTalkie.js"
-Cohesion: 0.08
-Nodes (72): deleteWalkieCall(), createBackgroundHeartbeatWorker(), createLiveRadioRoomEngine(), cleanupPeer(), emitMeshSummary(), ensurePeerConnection(), flushCompletedSpeechBurst(), handleIncomingAudioFrame8k() (+64 more)
+Cohesion: 0.09
+Nodes (65): deleteWalkieCall(), sendWalkieLiveFrame(), createBackgroundHeartbeatWorker(), createLiveRadioRoomEngine(), cleanupPeer(), emitMeshSummary(), ensurePeerConnection(), flushCompletedSpeechBurst() (+57 more)
 
 ### Community 3 - "setLiveState"
 Cohesion: 0.10
@@ -209,9 +224,9 @@ Nodes (11): BM25, detect_domain(), _load_csv(), search(), _search_csv(), search_
 Cohesion: 0.09
 Nodes (53): ae(), be(), bt(), Ce(), Ct(), de(), dt(), _e() (+45 more)
 
-### Community 7 - "excelExport.js"
-Cohesion: 0.13
-Nodes (40): copyTextSafe(), ProfileModal(), handleCopyPassword(), handlePrintCardsWindow(), computeShiftDurationHoursClient(), formatShiftDurationArabicClient(), buildAttendanceLogRowsForSheet(), buildEmployeeRowsForSheet() (+32 more)
+### Community 7 - "exportUtils.js"
+Cohesion: 0.07
+Nodes (87): handleShareAttendanceWhatsApp(), handleShareWhatsApp(), PersonLogModal(), ProfileModal(), handlePrintCardsWindow(), PendingRequestCard, computeShiftDurationHoursClient(), formatShiftDurationArabicClient() (+79 more)
 
 ### Community 8 - "el"
 Cohesion: 0.08
@@ -222,40 +237,36 @@ Cohesion: 0.07
 Nodes (54): agentHasWorkInFlight(), armPageChatForTyping(), attachSteerFocusDebug(), attachSteerFocusGuard(), buildSteerProcessingDots(), buildSteerQueueHint(), clearSteerAwaitTimer(), clearSteerFocusRecoverTimer() (+46 more)
 
 ### Community 10 - "vite.config.js"
-Cohesion: 0.18
-Nodes (11): devDependencies, @capacitor/cli@^8.6.0, tailwindcss@^4.0.9, @tailwindcss/vite@^4.0.9, vite@^6.2.0, @vitejs/plugin-react@^4.3.4, @capacitor/cli, tailwindcss (+3 more)
+Cohesion: 0.13
+Nodes (19): clsx@^2.1.1, @radix-ui/react-separator@^1.2.0, devDependencies, @capacitor/cli@^8.6.0, tailwindcss@^4.0.9, @tailwindcss/vite@^4.0.9, vite@^6.2.0, @vitejs/plugin-react@^4.3.4 (+11 more)
 
 ### Community 11 - "manifest.json"
 Cohesion: 0.12
 Nodes (16): background_color, categories, description, dir, display, display_override, icons, id (+8 more)
 
 ### Community 12 - ".createTicket"
-Cohesion: 0.16
+Cohesion: 0.18
 Nodes (3): CustomerServiceController, isResolvedToday(), resolveBranchId()
 
-### Community 13 - "database.service.ts"
-Cohesion: 0.03
-Nodes (96): ACTION_ARABIC_LABEL, AttendanceModule, VALID_ABSENCE_TYPES, VALID_ATTENDANCE_ACTIONS, REQUEST_TYPE_ARABIC, VALID_REQUEST_STATUSES, VALID_REQUEST_TYPES, AuthModule (+88 more)
+### Community 13 - "app.module.ts"
+Cohesion: 0.07
+Nodes (31): ChatModule, ChefModule, VALID_LOG_STATUSES, VALID_LOG_TYPES, VALID_PRIORITIES, VALID_TASK_STATUSES, extractBearerOrQueryToken(), ANY_PERMISSIONS_KEY (+23 more)
 
 ### Community 14 - "api/package.json"
-Cohesion: 0.05
-Nodes (49): dependencies, cors@^2.8.5, dotenv@^16.4.7, express@^4.21.2, @nestjs/common@^11.0.11, @nestjs/core@^11.0.11, @nestjs/platform-express@^11.0.11, pg@^8.13.3 (+41 more)
+Cohesion: 0.06
+Nodes (42): dependencies, cors@^2.8.5, dotenv@^16.4.7, express@^4.21.2, @nestjs/common@^11.0.11, @nestjs/core@^11.0.11, @nestjs/platform-express@^11.0.11, pg@^8.13.3 (+34 more)
 
 ### Community 15 - "themeContext.jsx"
-Cohesion: 0.10
-Nodes (39): getThemeArchitecture(), THEME_ARCHITECTURES, applyBrandPrimaryColor(), BLACK_RGB, BRAND_OVERRIDE_PROPS, detectLowEndDevice(), FALLBACK_THEME_CTX, hexToRgb() (+31 more)
-
-### Community 16 - "RequireAnyPermission"
-Cohesion: 0.08
-Nodes (8): RequireAnyPermission(), clampFloat(), clampInt(), HrController, HrService, isValidTimeZone(), ShortagesController, normalizeRequestedQty()
+Cohesion: 0.06
+Nodes (45): ErrorBoundary, FONT_SHORT_LABELS, GLASS_SEGMENTS, handleSave(), getThemeArchitecture(), THEME_ARCHITECTURES, applyBrandPrimaryColor(), BLACK_RGB (+37 more)
 
 ### Community 17 - "UI/UX Pro Max - Design Intelligence"
 Cohesion: 0.05
 Nodes (42): 1. Accessibility (CRITICAL), 2. Touch & Interaction (CRITICAL), 3. Performance (HIGH), 4. Layout & Responsive (HIGH), 5. Typography & Color (MEDIUM), 6. Animation (MEDIUM), 7. Style Selection (MEDIUM), 8. Charts & Data (LOW) (+34 more)
 
 ### Community 18 - ".getWeekSchedule"
-Cohesion: 0.08
-Nodes (34): execSupabaseRpcBatch(), execSupabaseRpcSql(), getResolvedSupabaseConfig(), httpAgent, httpsAgent, postSupabaseJson(), pad2(), ProfileService (+26 more)
+Cohesion: 0.17
+Nodes (10): pad2(), resolveMonthRange(), SchedulesController, inferScheduleTeam(), isScheduleTeamGroup(), getCairoDateKey(), getSaturdayWeekStart(), getScheduleWeekdayLabel() (+2 more)
 
 ### Community 19 - "initGlobalBar"
 Cohesion: 0.09
@@ -266,32 +277,28 @@ Cohesion: 0.25
 Nodes (8): scripts, android:apk, android:open, android:sync, build, dev, generate:icons, preview
 
 ### Community 21 - "RequirePermission"
-Cohesion: 0.09
-Nodes (4): BootstrapController, RequirePermission(), NotesController, TrucksController
+Cohesion: 0.14
+Nodes (3): RequirePermission(), NotesController, TrucksController
 
 ### Community 22 - "AttendanceView"
-Cohesion: 0.11
-Nodes (29): AttendanceEmployeeRow, AttendanceView(), canActOnEmployee(), getBreakElapsedMinutes(), getEmployeeRowState(), handleCancelAbsence(), handleConfirmDeleteLog(), handleConfirmGrantPermission() (+21 more)
+Cohesion: 0.13
+Nodes (27): AttendanceEmployeeRow, AttendanceView(), canActOnEmployee(), getBreakElapsedMinutes(), getEmployeeRowState(), handleCancelAbsence(), handleConfirmDeleteLog(), handleCopyAttendanceText() (+19 more)
 
-### Community 23 - "exportUtils.js"
-Cohesion: 0.09
-Nodes (46): AdminReportsPanel(), applyPreset(), handleExportRangeExcel(), handleExportShortagesExcel(), shiftDateKey(), handleExportAttendanceExcel(), PersonLogModal(), load() (+38 more)
+### Community 23 - "AdminReportsPanel"
+Cohesion: 0.43
+Nodes (7): AdminReportsPanel(), applyPreset(), handleExportRangeExcel(), handleExportShortagesExcel(), shiftDateKey(), exportRangeReportCsv(), exportShortagesCsv()
 
-### Community 24 - "useThemeArchitecture"
+### Community 24 - "BottomSheet"
 Cohesion: 0.12
-Nodes (20): BottomSheet(), popModalLayer(), pushModalLayer(), ConfirmSheet(), TONE_META, MIC_MODES, RECEIVE_MODES, WalkieTalkieConsole() (+12 more)
-
-### Community 25 - "AuthContext"
-Cohesion: 0.09
-Nodes (19): WalkieController, ALL_PERMISSIONS, ATTENDANCE_AUTHORIZED_ROLES, CCTV_VERIFY_ROLES, DEFAULT_ROLE_PERMISSIONS, getPrimaryWalkieChannelForRole(), PERMISSION_CATALOG, PermissionItem (+11 more)
+Nodes (29): DashboardExportSheet(), copyToClipboardSafe(), handleCopyText(), handleDownloadExcel(), handleDownloadWord(), DashboardSuppliersTab(), SUPPLIER_CATEGORIES, SWATCH_COLORS (+21 more)
 
 ### Community 26 - "Frontend Design (Distinctive, Production-Grade)"
 Cohesion: 0.06
 Nodes (31): 10. Questions to Ask (If Needed), 1. Core Design Mandate, 1. Design Direction Summary, 1. Purpose, 2. Design Feasibility & Impact Index (DFII), 2. Design System Snapshot, 2. Tone (Choose One Dominant Direction), 3. Differentiation Anchor (+23 more)
 
 ### Community 27 - "AttendanceView.jsx"
-Cohesion: 0.05
-Nodes (60): ADJUSTMENT_META, ABSENCE_TYPE_MAP, ABSENCE_TYPES, ACTION_META, BREAK_PRESETS, BREAK_REASONS, CALL_ALLOWED_ROLES, CCTV_NOTE_PRESETS (+52 more)
+Cohesion: 0.06
+Nodes (48): ADJUSTMENT_META, ABSENCE_TYPE_MAP, ABSENCE_TYPES, ACTION_META, BREAK_PRESETS, BREAK_REASONS, CALL_ALLOWED_ROLES, CCTV_NOTE_PRESETS (+40 more)
 
 ### Community 28 - "documentRefForElement"
 Cohesion: 0.08
@@ -302,8 +309,8 @@ Cohesion: 0.10
 Nodes (30): acceptedDomAlreadyClean(), applyOriginalAttrsToSvelteAnchor(), captureAndEmit(), checkpointPayload(), clearHandledWrapperReloadStamp(), commitAcceptedSvelteComponentToDom(), componentModuleCandidates(), deferredRecoverySuperseded() (+22 more)
 
 ### Community 30 - "new-work.md"
-Cohesion: 0.07
-Nodes (31): Assess Adaptation Challenge, Implement & Verify, Recommended Actions, Craft (deprecated alias), Impeccable Documenter, Input Contract, Output Contract, Workflow (+23 more)
+Cohesion: 0.06
+Nodes (32): 1. Accessibility (VoiceOver / TalkBack), 2. Performance, 3. Appearance & Theming, 4. Platform Conformance (CRITICAL), 5. Adaptivity, Diagnostic Scan, Recommended Actions, Craft (deprecated alias) (+24 more)
 
 ### Community 31 - "build-apk.js"
 Cohesion: 0.11
@@ -311,7 +318,7 @@ Nodes (16): androidDir, androidHome, apkSource, __dirname, distApkDest, distNest
 
 ### Community 33 - "Responsive Design"
 Cohesion: 0.08
-Nodes (25): Assess Adaptation Challenge, Breakpoints: Content-Driven, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Detect Input Method, Not Just Screen Size, Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Patterns (+17 more)
+Nodes (22): Assess Adaptation Challenge, Content Adaptation, Desktop Adaptation (Mobile → Desktop), Email Adaptation (Web → Email), Implement Adaptations, Layout Adaptation Techniques, Mobile Adaptation (Desktop → Mobile), Adaptation Strategies (+14 more)
 
 ### Community 34 - "package.json"
 Cohesion: 0.09
@@ -329,13 +336,13 @@ Nodes (23): Component translation rules, Narrative mapping, Pitfalls, Scan mode 
 Cohesion: 0.19
 Nodes (24): clearStoredManualApplyState(), fetchPendingCount(), handleManualEditActivity(), hidePendingApplyDock(), manualApplyLoadingText(), manualApplyStateKey(), manualEditEventForCurrentPage(), numberOrNull() (+16 more)
 
-### Community 38 - "formatTimeArabic"
-Cohesion: 0.17
-Nodes (15): renderCctvStatusCell(), buildTimelineItems(), DashboardActivityFeed(), handleConfirmDelete(), formatShortTime(), buildDepartmentCoverage(), DashboardOverviewTab(), formatShortTime() (+7 more)
+### Community 38 - "DashboardActivityFeed.jsx"
+Cohesion: 0.46
+Nodes (6): buildTimelineItems(), DashboardActivityFeed(), formatShortTime(), buildDepartmentCoverage(), DashboardOverviewTab(), formatShortTime()
 
 ### Community 39 - "web/package.json"
-Cohesion: 0.06
-Nodes (45): dependencies, @capacitor/android@^8.6.0, @capacitor/app@^8.1.2, @capacitor/core@^8.6.0, class-variance-authority@^0.7.1, clsx@^2.1.1, exceljs@^4.4.0, jsqr@^1.4.0 (+37 more)
+Cohesion: 0.08
+Nodes (25): dependencies, @capacitor/app@^8.1.2, @capacitor/core@^8.6.0, class-variance-authority@^0.7.1, jsqr@^1.4.0, qrcode@^1.5.4, @radix-ui/react-alert-dialog@^1.2.1, @radix-ui/react-dialog@^1.3.1 (+17 more)
 
 ### Community 40 - "with"
 Cohesion: 0.09
@@ -345,9 +352,9 @@ Nodes (22): name, runs-on, steps, jobs, build-android-apk, name, on, push (+14 m
 Cohesion: 0.09
 Nodes (22): Assess Onboarding Needs, Context Over Ceremony, Contextual Help, Design Onboarding Experiences, Documentation & Help, Empty State Design, Feature Discovery & Adoption, Guided Tours & Walkthroughs (+14 more)
 
-### Community 42 - "playSuccessChime"
-Cohesion: 0.10
-Nodes (33): handleQuickCardAction(), submitAttendance(), ACTION_AR, ACTION_OVERRIDE_ITEMS, QrQuickModal(), handleDecodeQrFromPhoto(), inferSmartAction(), processScanCode() (+25 more)
+### Community 42 - "ShortagesView.jsx"
+Cohesion: 0.07
+Nodes (47): CATEGORY_TAGS, CctvNotesView(), handleSaveNote(), LOCATION_TAGS, nowHMS(), SEVERITIES, recordKioskAction(), showKioskError() (+39 more)
 
 ### Community 44 - "Operate mode depth (and Read notes)"
 Cohesion: 0.10
@@ -358,28 +365,28 @@ Cohesion: 0.10
 Nodes (20): Animate complex properties, Assess What "Extraordinary" Means Here, For data-heavy interfaces, For functional UI, For performance-critical UI, For visual/marketing surfaces, Implement with Discipline, Interact with the device (+12 more)
 
 ### Community 46 - "CurrentAuth"
-Cohesion: 0.14
-Nodes (5): getClientIp(), hashPin(), RbacController, SettingsController, validateUsernameFormat()
+Cohesion: 0.24
+Nodes (3): CurrentAuth, SettingsController, validateUsernameFormat()
 
 ### Community 47 - "compilerOptions"
 Cohesion: 0.11
 Nodes (18): compilerOptions, allowSyntheticDefaultImports, declaration, emitDecoratorMetadata, esModuleInterop, experimentalDecorators, incremental, module (+10 more)
 
 ### Community 48 - "ZayedMart V2 — Architectural Theme Engine & Design System (`THEMES_DESIGN_SYSTEM.md`)"
-Cohesion: 0.15
-Nodes (12): 2. The 5 Mastercrafted Architectural Themes (`lib/themeArchitecture.js` & `lib/themeRegistry.js`), 3.1 Shadcn New York — Zinc Default (`[data-theme='minimal']`), 3.2 Apple iOS 26 / visionOS Optical Liquid Glass (`[data-theme='liquid-glass']`, `styles/glass.css`), 3. Shadcn New York Default (`minimal`) & Optical Liquid Glass, 4.1 Core Hex & Geometry Matrix (`apps/web/src/styles/themes.css`), 4.2 Liquid Glass & Shadcn Sidebar Tokens, 4.3 Verified WCAG 2.2 AA+/AAA Contrast Matrix (`styles/themes.css`), 4. Complete 10-Palette Token Reference & WCAG 2.2 AA+/AAA Contrast Matrix (+4 more)
+Cohesion: 0.13
+Nodes (14): 1. System Overview & V2 Architectural Paradigm, 2. The 5 Mastercrafted Architectural Themes (`lib/themeArchitecture.js` & `lib/themeRegistry.js`), 3.1 Shadcn New York — Zinc Default (`[data-theme='minimal']`), 3.2 Apple iOS 26 / visionOS Optical Liquid Glass (`[data-theme='liquid-glass']`, `styles/glass.css`), 3. Shadcn New York Default (`minimal`) & Optical Liquid Glass, 4.1 Core Hex & Geometry Matrix (`apps/web/src/styles/themes.css`), 4.2 Liquid Glass & Shadcn Sidebar Tokens, 4.3 Verified WCAG 2.2 AA+/AAA Contrast Matrix (`styles/themes.css`) (+6 more)
 
 ### Community 49 - "createLiveBrowserSessionState"
 Cohesion: 0.21
 Nodes (15): createLiveBrowserSessionState(), clearHandled(), clearScrollY(), clearSession(), isHandled(), loadSession(), markHandled(), nextCheckpointRevision() (+7 more)
 
 ### Community 50 - "Extract Flow"
-Cohesion: 0.13
-Nodes (12): Before you finish, Scope is sovereign, The amplification, The skeleton test, Why it reads flat, Extract Flow, Step 1: Discover the Design System, Step 2: Identify Patterns (+4 more)
+Cohesion: 0.09
+Nodes (19): Before you finish, Scope is sovereign, The amplification, The skeleton test, Why it reads flat, Extract Flow, Step 1: Discover the Design System, Step 2: Identify Patterns (+11 more)
 
 ### Community 51 - "attendance-engine.ts"
-Cohesion: 0.06
-Nodes (56): Canonical Engine (`packages/shared/src/attendance-engine.ts`), Optional Odoo JSON-RPC Connector (`apps/api/src/odoo/odoo.module.ts`), Phase 1 — Odoo-Grade Attendance Engine & Optional Odoo Sync Connector, Root Causes Eliminated, ARABIC_MONTH_NAMES, AttendancePolicyConfig, AttendanceShiftRecord, CalendarDayStatus (+48 more)
+Cohesion: 0.07
+Nodes (50): ARABIC_MONTH_NAMES, AttendancePolicyConfig, AttendanceShiftRecord, CalendarDayStatus, clampDurationHours(), computeMonthlyEmployeeSummary(), computeMultiMonthBreakdown(), computeShiftMetrics() (+42 more)
 
 ### Community 52 - "shared/package.json"
 Cohesion: 0.13
@@ -409,9 +416,9 @@ Nodes (10): createLiveBrowserDomHelpers(), cssId(), liveUiRoot(), makeFrozenAnch
 Cohesion: 0.12
 Nodes (15): dependsOn, outputs, cache, dependsOn, persistent, globalEnv, $schema, tasks (+7 more)
 
-### Community 59 - "Button"
-Cohesion: 0.11
-Nodes (30): CATEGORY_TAGS, CctvNotesView(), executeDeleteNote(), handleResolveNote(), handleSaveEditedNote(), handleSaveNote(), LOCATION_TAGS, nowHMS() (+22 more)
+### Community 59 - "database.service.ts"
+Cohesion: 0.04
+Nodes (26): ACTION_ARABIC_LABEL, AttendanceModule, VALID_ABSENCE_TYPES, VALID_ATTENDANCE_ACTIONS, REQUEST_TYPE_ARABIC, VALID_REQUEST_STATUSES, VALID_REQUEST_TYPES, deterministicUuidFromSeed() (+18 more)
 
 ### Community 60 - "React/React Native Component Scaffolding"
 Cohesion: 0.13
@@ -428,10 +435,6 @@ Nodes (14): 1. Decide what is already true, 2. Ask what will change the work, 3.
 ### Community 63 - "optimize.md"
 Cohesion: 0.14
 Nodes (13): Animation Performance, Assess Performance Issues, Core Web Vitals Optimization, Cumulative Layout Shift (CLS < 0.1), Interaction to Next Paint (INP < 200ms), Largest Contentful Paint (LCP < 2.5s), Loading Performance, Network Optimization (+5 more)
-
-### Community 65 - ".bulkCreateEmployees"
-Cohesion: 0.20
-Nodes (4): EmployeesController, normalizeWeeklyCalendarJson(), resolveEmployeeV5Fields(), inferDefaultRoleFromDepartment()
 
 ### Community 66 - "compilerOptions"
 Cohesion: 0.17
@@ -474,12 +477,12 @@ Cohesion: 0.18
 Nodes (10): Assess Current State, Color Refinement, Composition Refinement, Motion Reduction, Plan Refinement, Refine the Design, Simplification, Verify Quality (+2 more)
 
 ### Community 76 - "api.e2e.test.mjs"
-Cohesion: 0.09
-Nodes (7): require, require, require, DEFAULT_TIMEZONE, __dirname, esmEntry, pkgRoot
+Cohesion: 0.05
+Nodes (18): CreateNestAppOptions, createZayedNestApp(), repoRoot, AppModule, BootstrapModule, validateImageMagicBytes(), DatabaseModule, StorageService (+10 more)
 
 ### Community 77 - "api.js"
-Cohesion: 0.05
-Nodes (87): cairoDateTimeLocalToIso(), handleSubmitAdjustCheckout(), handleConfirmCrop(), handleConfirmDeletePhoto(), ALL_PERMISSION_IDS, apiRequest(), approveAttendanceRequest(), authInvalidListeners (+79 more)
+Cohesion: 0.03
+Nodes (100): executeDeleteNote(), handleSaveEditedNote(), handleConfirmDelete(), handleAddBulk(), handleAddSingle(), handleConfirmDeleteSupplier(), handleSaveEditSupplier(), formatSyncTimestamp() (+92 more)
 
 ### Community 78 - "Init flow"
 Cohesion: 0.20
@@ -498,8 +501,8 @@ Cohesion: 0.22
 Nodes (9): Color & materials, Components & controls, iOS platform, Layout & structure, Motion, The iOS slop test, Touch targets, Typography (+1 more)
 
 ### Community 83 - "MyAttendanceView.jsx"
-Cohesion: 0.17
-Nodes (12): BREAK_DURATIONS, BREAK_REASONS, buildFallbackShiftState(), formatCairoTodayArabic(), formatElapsedHMS(), formatElapsedMS(), MyAttendanceView(), handleCancelRequest() (+4 more)
+Cohesion: 0.18
+Nodes (13): MyAttendanceView, BREAK_DURATIONS, BREAK_REASONS, buildFallbackShiftState(), EXTRA_SHIFT_REASONS, formatCairoTodayArabic(), formatElapsedHMS(), formatElapsedMS() (+5 more)
 
 ### Community 84 - "Shape"
 Cohesion: 0.22
@@ -509,9 +512,13 @@ Nodes (8): Cadence, Confirm and stop, Phase 1: Discovery interview, Phase 2: Res
 Cohesion: 0.22
 Nodes (8): includeFiles, maxDuration, buildCommand, functions, api/index.js, headers, outputDirectory, rewrites
 
+### Community 86 - "DatabaseService"
+Cohesion: 0.06
+Nodes (8): ChatController, deterministicSaltHex(), execSupabaseRpcSql(), DatabaseService, ProfileService, RealtimeService, Phase 3 — Employee Self-Request Attendance & Security/CCTV Approval Flow, Workflow Summary
+
 ### Community 88 - "GroupedList"
-Cohesion: 0.09
-Nodes (30): AdminDashboard(), isConnectedApiMode(), normalizeSubTabId(), AuthLoginScreen(), handleSubmit(), LOGIN_MODES, buildAttentionItems(), DashboardAttentionPanel() (+22 more)
+Cohesion: 0.14
+Nodes (22): AuthLoginScreen(), LOGIN_MODES, PwaInstallBanner(), handleInstallClick(), SettingsAppearanceSection(), SettingsPreferencesSection(), handleSaveServerUrl(), syncAudioPrefToServer() (+14 more)
 
 ### Community 89 - "Android platform"
 Cohesion: 0.25
@@ -521,13 +528,13 @@ Nodes (8): Android platform, Color & theming, Components & motion, Layout & stru
 Cohesion: 0.25
 Nodes (8): 1. Impatient Power User: "Alex", 2. Confused First-Timer: "Jordan", 3. Accessibility-Dependent User: "Sam", 4. Deliberate Stress Tester: "Riley", 5. Distracted Mobile User: "Casey", Persona-Based Design Testing, Project-Specific Personas, Selecting Personas
 
-### Community 91 - "openWhatsAppShare"
-Cohesion: 0.32
-Nodes (12): handleShareAttendanceWhatsApp(), DashboardExportSheet(), copyToClipboardSafe(), handleCopyText(), handleDownloadExcel(), handleDownloadWord(), handleShareWhatsApp(), buildAttendanceWhatsAppText() (+4 more)
+### Community 91 - "schedules.module.ts"
+Cohesion: 0.08
+Nodes (35): EmployeesModule, normalizeWeeklyCalendarJson(), parseNonNegativeRate(), resolveEmployeeV5Fields(), VALID_SHIFT_MODES, classifyShiftPeriod(), doShiftsOverlap(), parseShiftTimeToMinutes() (+27 more)
 
 ### Community 92 - "ui/index.js"
-Cohesion: 0.12
-Nodes (22): Badge, badgeVariants, VALID_TONES, cardVariants, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator (+14 more)
+Cohesion: 0.11
+Nodes (24): Badge, badgeVariants, VALID_TONES, Card, cardVariants, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel (+16 more)
 
 ### Community 93 - "Generate Report"
 Cohesion: 0.29
@@ -566,12 +573,12 @@ Cohesion: 0.25
 Nodes (7): append-arrays, append-string, Config drift, Consent prompt (use this phrasing), CSP detection (first-time only), Troubleshooting, Write the config
 
 ### Community 102 - "DashboardStaffTab.jsx"
-Cohesion: 0.06
-Nodes (38): handleSmartJumpTab(), AvatarColorPicker(), DashboardStaffTab(), handleAddBulk(), handleAddSingle(), handleConfirmDeleteEmployee(), handleSaveEditEmployee(), DEPARTMENTS_LIST (+30 more)
+Cohesion: 0.18
+Nodes (16): AvatarColorPicker(), DashboardStaffTab(), handleAddBulk(), handleAddSingle(), handleConfirmDeleteEmployee(), handleSaveEditEmployee(), DEPARTMENTS_LIST, EMPLOYEE_SYSTEM_ROLES (+8 more)
 
 ### Community 103 - "ProofUploader"
-Cohesion: 0.17
-Nodes (15): ProofUploader(), handleDrop(), handleFileSelect(), handlePasteButton(), processClipboardEvent(), showStatus(), AvatarCropModal(), handleConfirm() (+7 more)
+Cohesion: 0.16
+Nodes (16): ProofUploader(), handleDrop(), handleFileSelect(), handlePasteButton(), processClipboardEvent(), showStatus(), AvatarCropModal(), handleConfirm() (+8 more)
 
 ### Community 105 - "ZayedMart 6.0 — قاعدة البيانات ومصفوفة الصلاحيات"
 Cohesion: 0.40
@@ -583,15 +590,11 @@ Nodes (4): interface, default_prompt, display_name, short_description
 
 ### Community 107 - "payrollExport.js"
 Cohesion: 0.06
-Nodes (51): AccountantPayrollView(), handleCreateAdjustment(), handleDeleteAdjustment(), handleExportPayrollExcel(), handlePrintPayrollPdf(), handlePrintSinglePayslip(), handleSaveRate(), formatMoney() (+43 more)
+Nodes (53): AccountantPayrollView(), handleCreateAdjustment(), handleDeleteAdjustment(), handleExportPayrollExcel(), handlePrintPayrollPdf(), handlePrintSinglePayslip(), handleSaveRate(), formatMoney() (+45 more)
 
 ### Community 109 - "Heuristics Scoring Guide"
 Cohesion: 0.50
 Nodes (4): Heuristics Scoring Guide, Issue Severity (P0–P3), Reference Material, Score Summary
-
-### Community 119 - "SecurityRequestsQueue"
-Cohesion: 0.29
-Nodes (7): extractCairoHHMM(), PendingRequestCard, SecurityRequestsQueue(), handleConfirmAdjustedApprove(), handleConfirmReject(), handleQuickApprove(), openEditTimeSheet()
 
 ### Community 120 - "ZayedMart 6.0 — عقود الـ API"
 Cohesion: 0.40
@@ -602,48 +605,40 @@ Cohesion: 0.50
 Nodes (3): ZayedMart 6.0 — المخطط العام (Enterprise Upgrade Overview), المحاور الـ 6 المعتمدة, مصفوفة فريق الـ 12 مهندساً + مراقب الجودة (`monitor`)
 
 ### Community 122 - "RbacSecurityPanel"
-Cohesion: 0.08
-Nodes (12): generateSlugSuggestion(), RbacSecurityPanel(), handleConfirmClearAuditLogs(), handleConfirmDeleteCustomRole(), handleConfirmDeletePassword(), handleConfirmRevokeAllSessions(), handleCreatePassword(), handleResetRolePolicy() (+4 more)
+Cohesion: 0.07
+Nodes (13): arraysEqualAsSets(), generateSlugSuggestion(), RbacSecurityPanel(), handleConfirmClearAuditLogs(), handleConfirmDeleteCustomRole(), handleConfirmDeletePassword(), handleConfirmRevokeAllSessions(), handleCreatePassword() (+5 more)
 
 ### Community 123 - "OdooService"
-Cohesion: 0.17
+Cohesion: 0.24
 Nodes (3): normalizeOdooBaseUrl(), OdooService, toOdooUtcDatetime()
 
-### Community 124 - "Diagnostic Scan"
-Cohesion: 0.33
-Nodes (6): 1. Accessibility (VoiceOver / TalkBack), 2. Performance, 3. Appearance & Theming, 4. Platform Conformance (CRITICAL), 5. Adaptivity, Diagnostic Scan
-
-### Community 125 - "Visualize: Direction Comps & Asset Production"
-Cohesion: 0.33
-Nodes (5): After approval: the comp becomes a spec, Generate three compositional options, One approval point, Plates and provenance, Visualize: Direction Comps & Asset Production
+### Community 124 - "rbac.module.ts"
+Cohesion: 0.08
+Nodes (24): AuthModule, KIOSK_UNLOCK_REQUIRED_PERMS, LOGIN_ROLE_ORDER, createLoginRateLimiter(), Public(), RbacModule, ALL_PERMISSIONS, ATTENDANCE_AUTHORIZED_ROLES (+16 more)
 
 ### Community 126 - "TeamChatView.jsx"
-Cohesion: 0.14
-Nodes (20): CHANNEL_LABEL, CHANNELS, QUICK_CASHIER_ALERTS, SEND_CHANNELS, TeamChatView(), executeDelete(), handlePin(), handleSend() (+12 more)
+Cohesion: 0.23
+Nodes (10): CHANNEL_LABEL, CHANNELS, QUICK_CASHIER_ALERTS, SEND_CHANNELS, TeamChatView(), executeDelete(), handleSend(), deleteTeamMessage() (+2 more)
 
 ### Community 127 - ".execute"
-Cohesion: 0.06
-Nodes (5): AuthController, decryptPasswordForAdmin(), deterministicSaltHex(), verifyPinHash(), DatabaseService
+Cohesion: 0.08
+Nodes (5): AuthController, verifyPinHash(), convertPlaceholdersToPg(), HrService, round2()
 
 ### Community 128 - "vite.config.js"
 Cohesion: 0.14
 Nodes (9): __dirname, __filename, logoJpegPath, psScriptPath, publicDir, API_PORT, __dirname, probePort() (+1 more)
 
 ### Community 129 - "MyProfileView.jsx"
-Cohesion: 0.08
-Nodes (45): ARABIC_MONTHS, DAY_STATUS_META, evaluatePasswordStrength(), extractBreakIntervals(), formatHoursFromMinutes(), formatIsoDateTimeArabic(), formatMonthLabelArabic(), getCurrentCairoMonthKey() (+37 more)
+Cohesion: 0.09
+Nodes (32): ARABIC_MONTHS, DAY_STATUS_META, evaluatePasswordStrength(), extractBreakIntervals(), formatHoursFromMinutes(), formatIsoDateTimeArabic(), formatMonthLabelArabic(), getCurrentCairoMonthKey() (+24 more)
 
-### Community 130 - "Adaptation Strategies"
-Cohesion: 0.40
-Nodes (5): Adaptation Strategies, Orientation & foldables, Phone → Tablet (iPad / large screens), Platform → platform (iOS ↔ Android), Web → native (porting a website or web app)
+### Community 130 - "settings.module.ts"
+Cohesion: 0.09
+Nodes (17): decryptPasswordForAdmin(), encryptPasswordForAdmin(), normalizeServerTheme(), OdooConnectionParams, OdooModule, SanitizedOdooConfig, VALID_SYNC_MODES, RESERVED_USERNAMES (+9 more)
 
-### Community 131 - "Command guidance"
-Cohesion: 0.50
-Nodes (3): Command guidance, No-argument routing: the context-aware menu, Workflow questions
-
-### Community 132 - ".approveRequest"
-Cohesion: 0.15
-Nodes (5): AttendanceController, AttendanceRequestsController, AuthContext, CurrentAuth, SseClientEntry
+### Community 131 - "realtime.service.ts"
+Cohesion: 0.14
+Nodes (14): execSupabaseRpcBatch(), getResolvedSupabaseConfig(), httpAgent, httpsAgent, postSupabaseJson(), SseClientEntry, activeSupabaseAnonKey, activeSupabaseUrl (+6 more)
 
 ### Community 133 - ".updateEmployeeRate"
 Cohesion: 0.11
@@ -654,24 +649,48 @@ Cohesion: 0.10
 Nodes (29): addDaysDateKey(), backfillAttendanceShifts(), cairoWallTimeToUtc(), deterministicShiftId(), ensureSqliteV5Columns(), ensureV5Schema(), getCairoParts(), introspectV5Capabilities() (+21 more)
 
 ### Community 135 - "DashboardStaffTab.jsx"
-Cohesion: 0.06
-Nodes (63): Core Workflows, Offline-First & Low-Bandwidth Sync, ZayedMart Operations Platform — Product Overview, AccountantPayrollView, AdminDashboard, App(), handleLockToKiosk(), handleLogout() (+55 more)
+Cohesion: 0.05
+Nodes (57): AccountantPayrollView, AdminDashboard, App(), handleSmartJumpTab(), AttendanceView, CctvNotesView, ChefKitchenView, CustomerServiceView (+49 more)
 
 ### Community 137 - ".queryOne"
-Cohesion: 0.20
+Cohesion: 0.21
 Nodes (4): ChefController, parseNonNegativeNumber(), resolveBranchId(), resolveDateKey()
 
+### Community 138 - "ChefKitchenView.jsx"
+Cohesion: 0.15
+Nodes (14): CHEF_TABS, ChefKitchenView(), LOG_STATUS_META, LOG_TITLE_PRESETS, LOG_TYPE_META, LOG_TYPES, normalizeStationId(), parsePositiveNumber() (+6 more)
+
+### Community 139 - "AdminDashboard.jsx"
+Cohesion: 0.22
+Nodes (9): AdminDashboard(), isConnectedApiMode(), normalizeSubTabId(), buildAttentionItems(), DashboardAttentionPanel(), getElapsedMinutes(), DOT_TONES, StatusDot() (+1 more)
+
 ### Community 140 - "ScheduleView"
-Cohesion: 0.11
-Nodes (27): formatShortDate(), ScheduleView(), handleAssignDayOff(), handleBulkActionConfirm(), handleCancelSwap(), handleRevertSwap(), handleSaveSettings(), handleSubmitSwapComposer() (+19 more)
+Cohesion: 0.08
+Nodes (45): handleConfirmGrantPermission(), handleConfirmMarkAbsent(), submitAttendance(), handleResolveNote(), submitSelfRequest(), clampBreakMinutes(), RequestsGateView(), handleApprove() (+37 more)
 
 ### Community 141 - "SettingsRoleAccountsSection.jsx"
-Cohesion: 0.14
-Nodes (16): cleanTelHref(), CustomerServiceView(), copyTextSafe(), SettingsRoleAccountsSection(), handleCreateAccount(), handleSaveAccountCredentials(), adjustQty(), SkeletonList() (+8 more)
+Cohesion: 0.15
+Nodes (14): AvatarPickerSheet(), copyTextSafe(), Avatar, getInitials(), PRESET_ICON_MAP, RoleAvatar(), SHAPE_CLASSES, SIZE_CLASSES (+6 more)
+
+### Community 142 - "SettingsSecuritySection"
+Cohesion: 0.27
+Nodes (11): handleConfirmRevokeOthers(), evaluatePasswordStrength(), parseDeviceLabel(), SettingsSecuritySection(), handleConfirmRevokeOthers(), handleSubmitPassword(), handleSubmitUsername(), loadSessions() (+3 more)
+
+### Community 143 - "ZayedMart V2 — Operational Cockpit & Anti-AI Detox UI/UX Architecture (`UI_UX_ARCHITECTURE.md`)"
+Cohesion: 0.18
+Nodes (10): 1. The 10 Iron Laws of ZayedMart V2 (Anti-AI Detox Constitution), 2.1 Responsive Breakpoints, 2. Adaptive Shell (`AppShell.jsx`), Safe-Area Geometry & Z-Index Ladder, 3. Arabic RTL Layout & Touch Target Standards, 4. Navigation & Adaptive Chrome (`lib/navigation.js`, `ShadcnSidebar.jsx`, `TopBar.jsx`, `BottomNav.jsx`), 6. Pure Apple / Linear Operational Cockpit Dashboard (`AdminDashboard.jsx` & `components/dashboard/*`), 7. Grouped Settings Page (`SettingsView.jsx` & `components/settings/*`), 8. Detoxed Operational Views Summary (+2 more)
+
+### Community 145 - "Responsive Design"
+Cohesion: 0.20
+Nodes (10): Breakpoints: Content-Driven, Detect Input Method, Not Just Screen Size, Layout Adaptation Patterns, Mobile-First: Write It Right, Picture Element for Art Direction, Responsive Design, Responsive Images: Get It Right, Safe Areas: Handle the Notch (+2 more)
 
 ### Community 146 - "Phase 2 — Dynamic RBAC Role Builder + HR & Accountant Modules"
 Cohesion: 0.33
 Nodes (5): Accountant Payroll Hub (`apps/api/src/payroll/payroll.module.ts` + `AccountantPayrollView.jsx`), Built-In Roles & Permission Fixes (`packages/shared/src/rbac.ts`), Dynamic Custom Roles (`custom_roles` + `apps/api/src/rbac/rbac.module.ts`), HR Command Center (`apps/api/src/hr/hr.module.ts` + `HrAttendanceView.jsx`), Phase 2 — Dynamic RBAC Role Builder + HR & Accountant Modules
+
+### Community 147 - "Impeccable Documenter"
+Cohesion: 0.40
+Nodes (4): Impeccable Documenter, Input Contract, Output Contract, Workflow
 
 ### Community 148 - "ZayedMart Enterprise 5.0 — Master Plan Index"
 Cohesion: 0.50
@@ -685,35 +704,35 @@ Nodes (3): 1-Tap Kiosk Launch & PIN Return, Android 60fps Optimization, Phase 6 
 Cohesion: 0.50
 Nodes (3): 10-Agent Swarm Allocation (Disjoint File Ownership Per Wave), Phase 7 — 10-Agent Swarm Execution & QA Verification Plan, Verification Gates
 
-### Community 151 - "hasPermission"
-Cohesion: 0.09
-Nodes (28): formatSyncTimestamp(), OdooSyncSettingsCard(), handleSaveConfig(), handleSyncAttendance(), handleSyncEmployees(), handleTestConnection(), clampBreakMinutes(), RequestsGateView() (+20 more)
+### Community 151 - "fetchBootstrap"
+Cohesion: 0.12
+Nodes (41): Offline-First & Low-Bandwidth Sync, handleLockToKiosk(), handleLogout(), handleSubmit(), buildHeaders(), canSessionRecordAttendance(), checkServerSyncDigest(), clearAuthSession() (+33 more)
 
 ### Community 158 - "react"
-Cohesion: 0.08
-Nodes (23): DashboardHeroStrip(), ErrorBoundary, AvatarPickerSheet(), SIZE_CLASSES, AUTO_RTL_MIRROR, Icon(), ICON_REGISTRY, Avatar (+15 more)
+Cohesion: 0.12
+Nodes (22): DashboardHeroStrip(), NoteComposerForm(), SIZE_CLASSES, Button, buttonVariants, AUTO_RTL_MIRROR, Icon(), ICON_REGISTRY (+14 more)
 
 ### Community 160 - "ScheduleShiftsTab.jsx"
 Cohesion: 0.13
 Nodes (17): DashboardKpiBentoGrid(), classifyShiftPeriodClient(), deriveFallbackRoster(), doShiftsOverlapClient(), formatShortDate(), getEmployeeDayState(), normalizeRosterEntry(), parseTimeToMinutes() (+9 more)
 
 ## Knowledge Gaps
-- **45 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **51 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `AuthContext` connect `.approveRequest` to `.getCalendar`, `.bulkCreateEmployees`, `.updateEmployeeRate`, `.queryOne`, `.createTicket`, `database.service.ts`, `CurrentAuth`, `RequireAnyPermission`, `.syncAttendance`, `.getWeekSchedule`, `RequirePermission`, `.createMessage`, `AuthContext`, `.execute`?**
-  _High betweenness centrality (0.035) - this node is a cross-community bridge._
+- **Why does `react` connect `react` to `MyProfileView.jsx`, `useWalkieTalkie.js`, `DashboardStaffTab.jsx`, `vite.config.js`, `AdminDashboard.jsx`, `ChefKitchenView.jsx`, `SettingsRoleAccountsSection.jsx`, `SettingsSecuritySection`, `themeContext.jsx`, `BottomSheet`, `AttendanceView.jsx`, `ScheduleShiftsTab.jsx`, `DashboardActivityFeed.jsx`, `web/package.json`, `ShortagesView.jsx`, `MyAttendanceView.jsx`, `GroupedList`, `ui/index.js`, `DashboardStaffTab.jsx`, `ProofUploader`, `TeamChatView.jsx`?**
+  _High betweenness centrality (0.036) - this node is a cross-community bridge._
 - **Should `live-browser.js` be split into smaller, more focused modules?**
   _Cohesion score 0.02826310380267215 - nodes in this community are weakly interconnected._
-- **Why does `apiRequest()` connect `api.js` to `MyProfileView.jsx`, `useWalkieTalkie.js`, `DashboardStaffTab.jsx`, `ScheduleView`, `SettingsRoleAccountsSection.jsx`, `AttendanceView`, `exportUtils.js`, `hasPermission`, `AttendanceView.jsx`, `formatTimeArabic`, `playSuccessChime`, `Button`, `localDb.js`, `MyAttendanceView.jsx`, `DashboardStaffTab.jsx`, `payrollExport.js`, `SecurityRequestsQueue`, `RbacSecurityPanel`, `TeamChatView.jsx`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
+- **Why does `apiRequest()` connect `api.js` to `MyProfileView.jsx`, `useWalkieTalkie.js`, `DashboardStaffTab.jsx`, `ChefKitchenView.jsx`, `ScheduleView`, `SettingsRoleAccountsSection.jsx`, `SettingsSecuritySection`, `themeContext.jsx`, `AttendanceView`, `AdminReportsPanel`, `BottomSheet`, `fetchBootstrap`, `AttendanceView.jsx`, `DashboardActivityFeed.jsx`, `ShortagesView.jsx`, `localDb.js`, `MyAttendanceView.jsx`, `GroupedList`, `DashboardStaffTab.jsx`, `payrollExport.js`, `RbacSecurityPanel`, `TeamChatView.jsx`?**
+  _High betweenness centrality (0.036) - this node is a cross-community bridge._
 - **Should `resumeSession` be split into smaller, more focused modules?**
   _Cohesion score 0.06265432098765432 - nodes in this community are weakly interconnected._
-- **Why does `react` connect `react` to `MyProfileView.jsx`, `useWalkieTalkie.js`, `DashboardStaffTab.jsx`, `excelExport.js`, `ScheduleView`, `SettingsRoleAccountsSection.jsx`, `themeContext.jsx`, `exportUtils.js`, `hasPermission`, `useThemeArchitecture`, `AttendanceView.jsx`, `ScheduleShiftsTab.jsx`, `formatTimeArabic`, `web/package.json`, `playSuccessChime`, `Button`, `MyAttendanceView.jsx`, `GroupedList`, `openWhatsAppShare`, `ui/index.js`, `DashboardStaffTab.jsx`, `ProofUploader`, `TeamChatView.jsx`?**
-  _High betweenness centrality (0.024) - this node is a cross-community bridge._
+- **Why does `DatabaseService` connect `DatabaseService` to `.bulkCreateEmployees`, `settings.module.ts`, `.approveRequest`, `.updateEmployeeRate`, `.queryOne`, `schedules.module.ts`, `OdooService`, `api.e2e.test.mjs`, `app.module.ts`, `CurrentAuth`, `.broadcastStoreUpdate`, `.getWeekSchedule`, `RequirePermission`, `database.service.ts`, `rbac.module.ts`, `.recordAuditLog`, `.execute`?**
+  _High betweenness centrality (0.025) - this node is a cross-community bridge._
 - **Should `useWalkieTalkie.js` be split into smaller, more focused modules?**
-  _Cohesion score 0.07964912280701754 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.09394205443371378 - nodes in this community are weakly interconnected._
 - **Should `setLiveState` be split into smaller, more focused modules?**
   _Cohesion score 0.10048076923076923 - nodes in this community are weakly interconnected._

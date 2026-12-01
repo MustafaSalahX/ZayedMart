@@ -735,7 +735,8 @@ export default function AttendanceView({
   async function submitAttendance(
     actionType,
     customBreakOverride = null,
-    allowReopenShift = false
+    allowReopenShift = false,
+    extraShift = false
   ) {
     const targetEmp = resolvedActiveEmployee;
     if (!targetEmp || submitting || !canWrite) return;
@@ -766,6 +767,7 @@ export default function AttendanceView({
           allowed_break_minutes: finalBreakMins,
           break_reason: actionType === 'break_start' ? breakReason : '',
           allow_reopen_shift: Boolean(allowReopenShift),
+          extra_shift: Boolean(extraShift),
           recorded_by: actorName,
           ...(manualIso ? { timestamp: manualIso } : {}),
           ...(canVerify
@@ -2234,18 +2236,29 @@ export default function AttendanceView({
                       تسجيل حضور
                     </Button>
                   ) : (
-                    canManageRecords && (
+                    <>
                       <Button
-                        variant="secondary"
-                        size="md"
+                        variant="success"
+                        size="lg"
                         fullWidth
                         loading={submitting}
-                        onClick={() => submitAttendance('check_in', null, true)}
-                        className="sm:col-span-2"
+                        onClick={() => submitAttendance('check_in', null, false, true)}
+                        className={canManageRecords ? '' : 'sm:col-span-2'}
                       >
-                        إعادة فتح الشفت
+                        حضور شفت ثاني (مستقل)
                       </Button>
-                    )
+                      {canManageRecords && (
+                        <Button
+                          variant="secondary"
+                          size="lg"
+                          fullWidth
+                          loading={submitting}
+                          onClick={() => submitAttendance('check_in', null, true, false)}
+                        >
+                          إعادة فتح الشفت
+                        </Button>
+                      )}
+                    </>
                   )}
                 </>
               )}

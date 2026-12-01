@@ -2917,6 +2917,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     allowed_break_minutes = 0,
     break_reason = '',
     allow_reopen_shift = false,
+    extra_shift = false,
     source = 'direct',
     request_id = '',
     auto_closed = 0,
@@ -2938,6 +2939,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     allowed_break_minutes?: number | string;
     break_reason?: string;
     allow_reopen_shift?: boolean;
+    extra_shift?: boolean;
     source?: string;
     request_id?: string;
     auto_closed?: boolean | number;
@@ -2995,7 +2997,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException('الموظف منصرف بالفعل أو لم يسجل حضور في هذه الوردية');
         }
         if (action_type === 'check_in' && openShift.latestLog?.action_type === 'check_out') {
-          if (!allow_reopen_shift) {
+          if (!allow_reopen_shift && !extra_shift) {
             const lastShiftKey =
               openShift.latestLog.shift_date_key || openShift.latestLog.date_key || dateKey;
             const lastCheckIn = await this.queryOne<any>(
@@ -3022,25 +3024,53 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    const schedWindow = resolveScheduledShiftWindow(emp, eventDate, DEFAULT_TIMEZONE);
+    const isExtraShiftCheckIn = action_type === 'check_in' && Boolean(extra_shift);
+    let schedWindow = resolveScheduledShiftWindow(emp, eventDate, DEFAULT_TIMEZONE);
+    if (isExtraShiftCheckIn) {
+      const durMins = Math.max(60, Number(schedWindow.scheduledDurationMinutes || 480));
+      const endIso = new Date(eventDate.getTime() + durMins * 60000).toISOString();
+      schedWindow = {
+        ...schedWindow,
+        shiftDateKey: dateKey,
+        shiftMode: 'flexible',
+        scheduledStartIso: isoTime,
+        scheduledEndIso: endIso,
+        scheduledStartUtc: eventDate,
+        scheduledEndUtc: new Date(eventDate.getTime() + durMins * 60000),
+      };
+    }
     const shiftDateKey =
       action_type === 'check_in'
         ? allow_reopen_shift && openShift.latestLog?.shift_date_key
           ? openShift.latestLog.shift_date_key
+          : isExtraShiftCheckIn
+          ? dateKey
           : schedWindow.shiftDateKey
         : openShift.isOpen
         ? openShift.shiftDateKey
         : schedWindow.shiftDateKey;
 
-    const checkInMetrics = computeShiftMetrics({
-      scheduledStartUtc: schedWindow.scheduledStartUtc,
-      scheduledEndUtc: schedWindow.scheduledEndUtc,
-      actualCheckInUtc: eventDate,
-      policy,
-    });
+    const checkInMetrics = isExtraShiftCheckIn
+      ? {
+          lateMinutes: 0,
+          earlyArrivalMinutes: 0,
+          earlyLeaveMinutes: 0,
+          overtimeMinutes: 0,
+          netWorkedMinutes: 0,
+          scheduledDurationMinutes: schedWindow.scheduledDurationMinutes,
+          punctualityStatus: 'on_time' as const,
+          autoCloseDeadlineUtc: schedWindow.scheduledEndUtc,
+          autoCloseDeadlineIso: schedWindow.scheduledEndIso,
+        }
+      : computeShiftMetrics({
+          scheduledStartUtc: schedWindow.scheduledStartUtc,
+          scheduledEndUtc: schedWindow.scheduledEndUtc,
+          actualCheckInUtc: eventDate,
+          policy,
+        });
 
     let lateMinutes = 0;
-    if (action_type === 'check_in') {
+    if (action_type === 'check_in' && !isExtraShiftCheckIn) {
       const existingCheckIn = await this.queryOne(
         "SELECT id FROM attendance_logs WHERE employee_id = ? AND (date_key = ? OR shift_date_key = ?) AND action_type = 'check_in'",
         [emp.id, dateKey, shiftDateKey]
@@ -3115,7 +3145,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     let existingShiftRow: any = null;
     try {
       if (action_type === 'check_in') {
-        if (allow_reopen_shift) {
+        if (allow_reopen_shift && !extra_shift) {
           existingShiftRow = await this.queryOne<any>(
             `SELECT * FROM attendance_shifts
              WHERE employee_id = ? AND shift_date_key = ?
@@ -4218,9 +4248,24 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const latestLog = allEmpLogs[allEmpLogs.length - 1] || null;
       const activeShiftKey = latestLog?.shift_date_key || latestLog?.date_key || targetDate;
 
-      const empLogs = allEmpLogs.filter(
+      const dayShiftLogs = allEmpLogs.filter(
         (l) => (l.shift_date_key || l.date_key) === activeShiftKey
       );
+      let empLogs = dayShiftLogs;
+      if (latestLog?.shift_id) {
+        const byShiftId = dayShiftLogs.filter((l) => l.shift_id === latestLog.shift_id);
+        if (byShiftId.length > 0) empLogs = byShiftId;
+      } else if (dayShiftLogs.length > 0) {
+        let lastCheckInIdx = -1;
+        for (let idx = dayShiftLogs.length - 1; idx >= 0; idx--) {
+          if (dayShiftLogs[idx].action_type === 'check_in') {
+            lastCheckInIdx = idx;
+            break;
+          }
+        }
+        if (lastCheckInIdx >= 0) empLogs = dayShiftLogs.slice(lastCheckInIdx);
+      }
+
       const firstCheckIn =
         empLogs.find((l) => l.action_type === 'check_in') ||
         allEmpLogs.find((l) => l.action_type === 'check_in');

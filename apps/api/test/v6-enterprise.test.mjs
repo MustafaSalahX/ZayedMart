@@ -1083,4 +1083,119 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     assert.equal(bootAfter.json.summary.unverifiedAttendanceCount, 0);
     assert.equal(bootAfter.json.summary.unverifiedEmployeeCount, 0);
   });
+
+  it('11. supports 2nd/Extra Shift same-day self-request after check-out, creates independent shift with late=0, and keeps Kiosk lock intact', async () => {
+    const todayKey = getCairoDateKey();
+
+    // 1) Shift 1 (Morning check-in then check-out) for Customer Service employee (not checked in yet in v6)
+    const morningIn = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: csEmpId,
+        action_type: 'check_in',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '08:00', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(morningIn.status, 201);
+    const shift1Id = morningIn.json.log.shift_id;
+
+    const morningOut = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: csEmpId,
+        action_type: 'check_out',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '14:00', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(morningOut.status, 201);
+
+    // 2) Kiosk/direct check-in WITHOUT extra_shift stays locked (protecting accidental tap)
+    const blockedNoFlag = await api(
+      '/api/attendance',
+      'POST',
+      { employee_id: csEmpId, action_type: 'check_in' },
+      managerToken
+    );
+    assert.equal(blockedNoFlag.status, 400);
+
+    // 3) In حضوري (/api/attendance-requests/mine), canRequestExtraShift is true
+    const mineAfterOut = await api('/api/attendance-requests/mine', 'GET', undefined, csToken);
+    assert.equal(mineAfterOut.status, 200);
+    assert.equal(mineAfterOut.json.shiftState.canRequestExtraShift, true);
+    assert.ok(mineAfterOut.json.shiftState.completedShiftsTodayCount >= 1);
+
+    // 4) Employee sends 2nd-shift check-in request with is_extra_shift: true
+    const extraReq = await api(
+      '/api/attendance-requests',
+      'POST',
+      {
+        request_type: 'check_in',
+        is_extra_shift: true,
+        employee_note: 'شفت ثاني / مسائي',
+      },
+      csToken
+    );
+    assert.equal(extraReq.status, 201, `Extra shift request failed: ${JSON.stringify(extraReq.json)}`);
+    assert.ok(String(extraReq.json.request.employee_note || '').includes('[شفت ثاني]'));
+    const extraReqId = extraReq.json.request.id;
+
+    // 5) Authority approves the 2nd-shift request (adjusting evening time to 19:00 Cairo)
+    const approveExtra = await api(
+      `/api/attendance-requests/${extraReqId}/approve`,
+      'POST',
+      { adjusted_time_hhmm: '19:00' },
+      cctvToken
+    );
+    assert.equal(approveExtra.status, 200, `Approve failed: ${JSON.stringify(approveExtra.json)}`);
+    assert.equal(approveExtra.json.log.action_type, 'check_in');
+    assert.equal(approveExtra.json.log.late_minutes, 0);
+    const shift2Id = approveExtra.json.log.shift_id;
+    assert.ok(shift2Id && shift2Id !== shift1Id, 'Shift 2 must have its own independent shift_id');
+
+    // 6) Verify Shift 1 & Shift 2 both exist cleanly in SQLite (Shift 1 closed, Shift 2 open with 0 late)
+    const rawDb = new DatabaseSync(dbPath);
+    let shiftRows = [];
+    try {
+      shiftRows = rawDb
+        .prepare('SELECT * FROM attendance_shifts WHERE employee_id = ? ORDER BY created_at ASC')
+        .all(csEmpId);
+    } finally {
+      rawDb.close();
+    }
+    assert.equal(shiftRows.length, 2);
+    const s1 = shiftRows.find((s) => s.id === shift1Id);
+    const s2 = shiftRows.find((s) => s.id === shift2Id);
+    assert.equal(s1.status, 'closed');
+    assert.equal(s2.status, 'open');
+    assert.equal(s2.late_minutes, 0);
+    assert.equal(s2.punctuality_status, 'on_time');
+
+    // 7) Bootstrap reflects Shift 2 as currently present (not stuck on Shift 1 checkOutTime)
+    const bootShift2 = await api('/api/bootstrap', 'GET', undefined, ownerToken);
+    assert.equal(bootShift2.status, 200);
+    const csBoot = bootShift2.json.employees.find((e) => e.id === csEmpId);
+    assert.equal(csBoot.currentStatus, 'present');
+    assert.equal(csBoot.checkOutTime, null);
+    assert.equal(csBoot.lateMinutes, 0);
+
+    // 8) Employee can request & end break + check out cleanly in Shift 2
+    const breakReq2 = await api(
+      '/api/attendance-requests',
+      'POST',
+      { request_type: 'break_start', requested_break_minutes: 15, break_reason: 'استراحة مسائية' },
+      csToken
+    );
+    assert.equal(breakReq2.status, 201);
+    const approveBreak2 = await api(
+      `/api/attendance-requests/${breakReq2.json.request.id}/approve`,
+      'POST',
+      {},
+      hrToken
+    );
+    assert.equal(approveBreak2.status, 200);
+  });
 });

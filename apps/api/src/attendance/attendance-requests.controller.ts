@@ -157,27 +157,39 @@ export class AttendanceRequestsController {
           });
         }
         if (requestType === 'check_in' && openShift.latestLog?.action_type === 'check_out') {
-          const lastShiftKey =
-            openShift.latestLog.shift_date_key ||
-            openShift.latestLog.date_key ||
-            getCairoDateKey(now);
-          const lastCheckIn = await this.db.queryOne<any>(
-            `SELECT timestamp FROM attendance_logs
-             WHERE employee_id = ? AND (shift_date_key = ? OR date_key = ?) AND action_type = 'check_in'
-             ORDER BY timestamp DESC LIMIT 1`,
-            [emp.id, lastShiftKey, lastShiftKey]
-          );
-          const availability = evaluateNextCheckInAvailability({
-            shiftStart: emp.shift_start,
-            shiftEnd: emp.shift_end,
-            shiftMode: emp.shift_mode,
-            shiftDurationHours: emp.shift_duration_hours,
-            lastCheckInAt: lastCheckIn?.timestamp || null,
-            lastCheckOutAt: openShift.latestLog.timestamp,
-            now,
-          });
-          if (!availability.canCheckIn) {
-            return res.status(400).json({ error: availability.lockReasonArabic });
+          const isExtraShift = Boolean(body?.is_extra_shift);
+          if (isExtraShift) {
+            const secsSinceOut =
+              (now.getTime() - new Date(openShift.latestLog.timestamp).getTime()) / 1000;
+            if (secsSinceOut < 60 && !String(body?.employee_note || '').trim()) {
+              return res.status(400).json({
+                error:
+                  'تم تسجيل انصرافك للتو منذ أقل من دقيقة — يرجى كتابة سبب الشفت الثاني أو الانتظار دقيقة',
+              });
+            }
+          } else {
+            const lastShiftKey =
+              openShift.latestLog.shift_date_key ||
+              openShift.latestLog.date_key ||
+              getCairoDateKey(now);
+            const lastCheckIn = await this.db.queryOne<any>(
+              `SELECT timestamp FROM attendance_logs
+               WHERE employee_id = ? AND (shift_date_key = ? OR date_key = ?) AND action_type = 'check_in'
+               ORDER BY timestamp DESC LIMIT 1`,
+              [emp.id, lastShiftKey, lastShiftKey]
+            );
+            const availability = evaluateNextCheckInAvailability({
+              shiftStart: emp.shift_start,
+              shiftEnd: emp.shift_end,
+              shiftMode: emp.shift_mode,
+              shiftDurationHours: emp.shift_duration_hours,
+              lastCheckInAt: lastCheckIn?.timestamp || null,
+              lastCheckOutAt: openShift.latestLog.timestamp,
+              now,
+            });
+            if (!availability.canCheckIn) {
+              return res.status(400).json({ error: availability.lockReasonArabic });
+            }
           }
         }
       }
@@ -194,7 +206,17 @@ export class AttendanceRequestsController {
             : defaultMaxBreak;
         breakReason = String(body?.break_reason || '').trim().slice(0, 180);
       }
-      const employeeNote = String(body?.employee_note || '').trim().slice(0, 300);
+      let employeeNote = String(body?.employee_note || '').trim().slice(0, 300);
+      if (
+        requestType === 'check_in' &&
+        (Boolean(body?.is_extra_shift) ||
+          (!openShift.isOpen && openShift.latestLog?.action_type === 'check_out'))
+      ) {
+        if (!employeeNote.includes('[شفت ثاني]')) {
+          employeeNote = employeeNote ? `[شفت ثاني] ${employeeNote}` : '[شفت ثاني] طلب حضور شفت إضافي';
+        }
+        employeeNote = employeeNote.slice(0, 300);
+      }
 
       const id = crypto.randomUUID();
       const requestedAt = now.toISOString();
@@ -342,6 +364,17 @@ export class AttendanceRequestsController {
       }
 
       const pendingRequest = requests.find((r) => r.status === 'pending') || null;
+      const canRequestExtraShift = Boolean(
+        !openShift.isOpen && openShift.latestLog?.action_type === 'check_out'
+      );
+      const todayDateKey = getCairoDateKey(now);
+      const completedShiftsRow = await this.db
+        .queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt FROM attendance_shifts
+           WHERE employee_id = ? AND shift_date_key = ? AND status IN ('closed', 'auto_closed')`,
+          [emp.id, todayDateKey]
+        )
+        .catch(() => ({ cnt: 0 }));
 
       return res.json({
         ok: true,
@@ -351,6 +384,8 @@ export class AttendanceRequestsController {
           isOnBreak: Boolean(
             openShift.isOpen && openShift.latestLog?.action_type === 'break_start'
           ),
+          canRequestExtraShift,
+          completedShiftsTodayCount: Number(completedShiftsRow?.cnt || 0),
           shiftDateKey: openShift.shiftDateKey,
           latestLog: openShift.latestLog,
           checkInLog: openShift.checkInLog,
@@ -593,6 +628,18 @@ export class AttendanceRequestsController {
       const autoVerified = auth.has('attendance:verify');
       const effectiveIso = effectiveDate.toISOString();
 
+      let isExtraShiftApprove = false;
+      if (reqRow.request_type === 'check_in') {
+        if (String(reqRow.employee_note || '').includes('[شفت ثاني]')) {
+          isExtraShiftApprove = true;
+        } else {
+          const openCheck = await this.db.findOpenShiftForEmployee(emp.id, effectiveDate);
+          if (!openCheck.isOpen && openCheck.latestLog?.action_type === 'check_out') {
+            isExtraShiftApprove = true;
+          }
+        }
+      }
+
       const createdLog = await this.db.insertAttendanceLog({
         emp,
         action_type: reqRow.request_type,
@@ -608,6 +655,7 @@ export class AttendanceRequestsController {
             ? effectiveBreakMinutes
             : reqRow.requested_break_minutes,
         break_reason: effectiveBreakReason,
+        extra_shift: isExtraShiftApprove,
         source: 'self_request',
         request_id: reqRow.id,
         actorUser: auth.user,

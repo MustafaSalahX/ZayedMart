@@ -74,6 +74,10 @@ const PendingRequestCard = React.memo(function PendingRequestCard({
               >
                 {typeLabel}
               </Badge>
+              {req.request_type === 'check_in' &&
+                String(req.employee_note || '').includes('[شفت ثاني]') && (
+                  <Badge tone="accent">شفت ثاني</Badge>
+                )}
             </div>
 
             <div className="text-xs text-ink-muted mt-0.5 flex items-center gap-2 flex-wrap">

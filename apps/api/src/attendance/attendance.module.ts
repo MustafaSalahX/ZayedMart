@@ -79,6 +79,7 @@ export class AttendanceController {
         allowed_break_minutes = 0,
         break_reason = '',
         allow_reopen_shift = false,
+        extra_shift = false,
         confirm_by_cctv,
         cctv_observed_time = '',
         cctv_note = '',
@@ -105,6 +106,7 @@ export class AttendanceController {
         confirm_by_cctv !== 'false' &&
         confirm_by_cctv !== 0;
       const canReopen = Boolean(allow_reopen_shift) && (auth.has('records:manage') || isFullWrite);
+      const canExtraShift = Boolean(extra_shift) && isFullWrite;
 
       const created = await this.db.insertAttendanceLog({
         id: clientId,
@@ -124,6 +126,7 @@ export class AttendanceController {
         allowed_break_minutes: isFullWrite ? allowed_break_minutes : 0,
         break_reason: isFullWrite ? break_reason : '',
         allow_reopen_shift: canReopen,
+        extra_shift: canExtraShift,
         source: auth.user.role === 'kiosk' ? 'kiosk' : 'direct',
         actorUser: auth.user,
         ip: getClientIp(req),
@@ -159,6 +162,7 @@ export class AttendanceController {
         allowed_break_minutes = 0,
         break_reason = '',
         allow_reopen_shift = false,
+        extra_shift = false,
         confirm_by_cctv,
         cctv_observed_time = '',
         cctv_note = '',
@@ -733,11 +737,19 @@ export class AttendanceController {
       const requestId = crypto.randomUUID();
       const autoVerified = auth.has('attendance:verify');
 
+      let extraShiftFlag = Boolean(body?.extra_shift);
+      if (actionType === 'check_in' && !extraShiftFlag) {
+        const openCheck = await this.db.findOpenShiftForEmployee(emp.id, effectiveDate);
+        if (!openCheck.isOpen && openCheck.latestLog?.action_type === 'check_out') {
+          extraShiftFlag = true;
+        }
+      }
+
       const createdLog = await this.db.insertAttendanceLog({
         emp,
         action_type: actionType,
         timestamp: effectiveIso,
-        note: note || 'إذن إداري مباشر',
+        note: note || (extraShiftFlag ? 'حضور شفت ثاني (إذن مباشر)' : 'إذن إداري مباشر'),
         recorded_by: `${auth.actorLabel} (إذن مباشر)`,
         autoVerified,
         verified_by: autoVerified ? auth.actorLabel : '',
@@ -745,6 +757,7 @@ export class AttendanceController {
         cctv_note: note,
         allowed_break_minutes: allowedBreakMinutes,
         break_reason: breakReason,
+        extra_shift: extraShiftFlag,
         source: 'direct_permission',
         request_id: requestId,
         actorUser: auth.user,
