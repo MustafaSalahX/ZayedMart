@@ -252,14 +252,14 @@
     "semantic_hash": ""
   },
   "apps/web/android/app/build.gradle": {
-    "mtime": 1794121571.1901555,
-    "seen": 1795249268.779674,
-    "ast_hash": "a7dd934163b3743a46cafcd80305ac33",
+    "mtime": 1796124498.259199,
+    "seen": 1796124716.6552982,
+    "ast_hash": "5e6aae49bd64541b87ab928448ed90d1",
     "semantic_hash": ""
   },
   "apps/web/android/app/capacitor.build.gradle": {
-    "mtime": 1794122906.7034028,
-    "seen": 1795249268.7796776,
+    "mtime": 1796124561.0195055,
+    "seen": 1796124716.6553056,
     "ast_hash": "80be4877bbd0fae6c7b53d99f1346192",
     "semantic_hash": ""
   },
@@ -288,8 +288,8 @@
     "semantic_hash": ""
   },
   "apps/web/android/capacitor.settings.gradle": {
-    "mtime": 1794122906.7034028,
-    "seen": 1795249268.7796884,
+    "mtime": 1796124561.0195055,
+    "seen": 1796124716.6563494,
     "ast_hash": "942a7585306aa630a2ea5f7c9c6d9474",
     "semantic_hash": ""
   },
@@ -336,9 +336,9 @@
     "semantic_hash": ""
   },
   "apps/web/scripts/build-apk.js": {
-    "mtime": 1794122718.2381084,
-    "seen": 1795249268.7797818,
-    "ast_hash": "3713db6fe9a1117e0d0a24060229e099",
+    "mtime": 1796124501.2875998,
+    "seen": 1796124716.6576905,
+    "ast_hash": "bc0de927644f2e8486f2a4653f5557d6",
     "semantic_hash": ""
   },
   "apps/web/scripts/generate-pwa-from-logo.ps1": {

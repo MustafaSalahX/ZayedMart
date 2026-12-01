@@ -86,6 +86,11 @@ const env = {
   PATH: `${path.join(javaHome, 'bin')}${path.delimiter}${process.env.PATH || ''}`,
 };
 
+const distNestedApk = path.join(webDir, 'dist', 'zayed-mart.apk');
+if (fs.existsSync(distNestedApk)) {
+  fs.unlinkSync(distNestedApk);
+}
+
 console.log('1) Syncing web bundle into Capacitor Android project...');
 const syncRes = spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['cap', 'sync', 'android'], {
   cwd: webDir,
@@ -117,11 +122,16 @@ if (!fs.existsSync(apkSource)) {
 
 const rootApkDest = path.join(rootDir, 'zayed-mart-ops.apk');
 const publicApkDest = path.join(webDir, 'public', 'zayed-mart.apk');
+const distApkDest = path.join(webDir, 'dist', 'zayed-mart.apk');
 
 fs.copyFileSync(apkSource, rootApkDest);
 fs.copyFileSync(apkSource, publicApkDest);
+if (fs.existsSync(path.join(webDir, 'dist'))) {
+  fs.copyFileSync(apkSource, distApkDest);
+}
 
 const sizeMb = (fs.statSync(rootApkDest).size / (1024 * 1024)).toFixed(2);
 console.log(`\n✓ Successfully built Zayed Mart Android APK (${sizeMb} MB):`);
 console.log(`  - Root APK:   ${rootApkDest}`);
 console.log(`  - Public APK: ${publicApkDest}`);
+console.log(`  - Dist APK:   ${distApkDest}`);
