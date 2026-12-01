@@ -283,7 +283,21 @@ export class AttendanceController {
   ) {
     try {
       const dateKey = body?.date_key || getLocalDateKey();
+      const rawLogIds = Array.isArray(body?.log_ids) ? body.log_ids : [];
+      const cleanLogIds = Array.from(
+        new Set(
+          rawLogIds
+            .map((id: unknown) => String(id || '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 500) as string[];
       const now = new Date().toISOString();
+
+      const idPlaceholders = cleanLogIds.length > 0 ? cleanLogIds.map(() => '?').join(', ') : '';
+      const dateOrIdsClause = idPlaceholders
+        ? `(date_key = ? OR shift_date_key = ? OR id IN (${idPlaceholders}))`
+        : `(date_key = ? OR shift_date_key = ?)`;
+
       const result = this.db.schemaCaps.attendanceCctvMeta
         ? await this.db.execute(
             `UPDATE attendance_logs
@@ -292,19 +306,20 @@ export class AttendanceController {
                  verified_by = ?,
                  cctv_status = 'confirmed',
                  synced = 1
-             WHERE date_key = ?
+             WHERE ${dateOrIdsClause}
                AND verified_by_cctv = 0
-               AND COALESCE(cctv_status, 'pending') != 'mismatch'`,
-            [now, auth.actorLabel, dateKey]
+               AND COALESCE(cctv_status, 'pending') != 'mismatch'
+               AND COALESCE(auto_closed, 0) = 0`,
+            [now, auth.actorLabel, dateKey, dateKey, ...cleanLogIds]
           )
         : await this.db.execute(
             `UPDATE attendance_logs
              SET verified_by_cctv = 1,
                  verified_at = ?,
                  synced = 1
-             WHERE date_key = ?
+             WHERE ${dateOrIdsClause}
                AND verified_by_cctv = 0`,
-            [now, dateKey]
+            [now, dateKey, dateKey, ...cleanLogIds]
           );
 
       await this.db.recordAuditLog({

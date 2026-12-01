@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_TIMEZONE, getZonedParts } from '@zayed-mart/shared';
 import { apiRequest, hasAnyPermission, hasPermission } from '../lib/api.js';
 import { playSuccessChime } from '../lib/audio.js';
+import { formatTimeArabic } from '../lib/exportUtils.js';
 import {
   Badge,
   BottomSheet,
@@ -384,9 +385,11 @@ export default function RequestsGateView({
               label: req.request_type,
               tone: 'neutral',
             };
-            const requestedHHMM = extractCairoHHMM(req.requested_at) || '—';
+            const requestedHHMM = req.requested_at ? formatTimeArabic(req.requested_at) : '—';
             const approvedHHMM =
-              extractCairoHHMM(req.approved_effective_at || req.reviewed_at) || requestedHHMM;
+              req.approved_effective_at || req.reviewed_at
+                ? formatTimeArabic(req.approved_effective_at || req.reviewed_at)
+                : requestedHHMM;
             const isPending = status === 'pending' && req.status === 'pending';
             const isBreakStart = req.request_type === 'break_start';
             const originalBreakMins = Number(req.requested_break_minutes || 15);

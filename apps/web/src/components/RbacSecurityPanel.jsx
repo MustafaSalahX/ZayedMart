@@ -1530,8 +1530,8 @@ export default function RbacSecurityPanel({
                         )}
                         <span className="font-medium text-ink">
                           {log.timestamp
-                            ? new Date(log.timestamp).toLocaleString('ar-EG')
-                            : formatTimeWithSeconds(log.timestamp)}
+                            ? `${String(log.timestamp).slice(0, 10)} · ${formatTimeWithSeconds(log.timestamp)}`
+                            : '—'}
                         </span>
                       </div>
                     </div>

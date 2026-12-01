@@ -114,8 +114,30 @@ export default function SmartAlertsAndHandoverBar({
       })
     : [];
 
+  const activeEmpIdSet = new Set((data.employees || []).map((e) => e.id).filter(Boolean));
+  const pendingCctvLogs = canVerify
+    ? (data.attendanceLogs || []).filter((log) => {
+        if (!log?.employee_id || (activeEmpIdSet.size > 0 && !activeEmpIdSet.has(log.employee_id))) {
+          return false;
+        }
+        if (Number(log.auto_closed) === 1) return false;
+        const st =
+          log.cctv_status === 'mismatch'
+            ? 'mismatch'
+            : log.cctv_status === 'confirmed' || Number(log.verified_by_cctv) === 1
+            ? 'confirmed'
+            : 'pending';
+        return st === 'pending';
+      })
+    : [];
+  const pendingCctvEmpCount = new Set(pendingCctvLogs.map((l) => l.employee_id)).size;
+
   const pendingHandover = canHandover ? data.pendingHandover : null;
-  const unverifiedCount = canVerify ? data.summary?.unverifiedAttendanceCount || 0 : 0;
+  const unverifiedCount = canVerify
+    ? data.attendanceLogs
+      ? pendingCctvLogs.length
+      : data.summary?.unverifiedAttendanceCount || 0
+    : 0;
   const mismatchCount = canVerify ? data.summary?.mismatchAttendanceCount || 0 : 0;
   const actionableSwaps = (data.pendingDayOffSwaps || []).filter((s) =>
     Boolean(s.awaiting_my_action)
@@ -185,8 +207,10 @@ export default function SmartAlertsAndHandoverBar({
     if (verifyingAll) return;
     setVerifyingAll(true);
     try {
+      const logIds = pendingCctvLogs.map((l) => l.id).filter(Boolean);
       const res = await apiRequest('/api/attendance/verify-all', 'POST', {
         date_key: data.dateKey,
+        ...(logIds.length > 0 ? { log_ids: logIds } : {}),
       });
       playSuccessChime('in');
       onToast?.(`تم تأكيد (${res.count}) حركة حضور`);
@@ -457,7 +481,12 @@ export default function SmartAlertsAndHandoverBar({
             <div className="flex items-center gap-2 min-w-0">
               <StatusDot tone="warning" />
               <span className="text-xs sm:text-sm font-medium text-ink">
-                بانتظار مراجعة الكاميرا (<span className="num-ltr font-semibold">{unverifiedCount}</span>)
+                بانتظار مراجعة الكاميرا (
+                <span className="num-ltr font-semibold">{unverifiedCount}</span>
+                {pendingCctvEmpCount > 0 && pendingCctvEmpCount !== unverifiedCount
+                  ? ` حركة · ${pendingCctvEmpCount} موظف`
+                  : ''}
+                )
               </span>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">

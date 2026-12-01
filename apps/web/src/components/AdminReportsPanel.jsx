@@ -27,6 +27,7 @@ import {
   exportRangeReportWord,
   exportShortagesCsv,
   exportShortagesWord,
+  formatShiftRangeArabic,
   formatTimeArabic,
   openWhatsAppShare,
 } from '../lib/exportUtils.js';
@@ -657,8 +658,11 @@ export default function AdminReportsPanel({
                               </TableCell>
                               <TableCell>
                                 <span className="text-xs text-ink-muted num-ltr">
-                                  {emp.department} · {emp.shift_start || '08:00'}–
-                                  {emp.shift_end || '20:00'}
+                                  {emp.department} ·{' '}
+                                  {formatShiftRangeArabic(
+                                    emp.shift_start || '08:00',
+                                    emp.shift_end || '20:00'
+                                  )}
                                 </span>
                               </TableCell>
                               <TableCell>
@@ -726,7 +730,11 @@ export default function AdminReportsPanel({
                                 )}
                               </div>
                               <div className="text-xs text-ink-muted truncate num-ltr">
-                                {emp.department} · {emp.shift_start || '08:00'}–{emp.shift_end || '20:00'}
+                                {emp.department} ·{' '}
+                                {formatShiftRangeArabic(
+                                  emp.shift_start || '08:00',
+                                  emp.shift_end || '20:00'
+                                )}
                               </div>
                             </div>
 

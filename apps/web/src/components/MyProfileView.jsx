@@ -20,6 +20,7 @@ import {
 } from '../lib/api.js';
 import {
   ACTION_LABELS,
+  formatShiftRangeArabic,
   formatTimeArabic,
   getCctvStatusType,
 } from '../lib/exportUtils.js';
@@ -981,7 +982,7 @@ export default function MyProfileView({
                   <Icon name="history" size={15} />
                   <span>{shiftSummaryLabel}</span>
                   <span className="num-ltr font-semibold text-ink">
-                    ({shiftStart} – {shiftEnd})
+                    ({formatShiftRangeArabic(shiftStart, shiftEnd)})
                   </span>
                 </span>
                 {empCode && (

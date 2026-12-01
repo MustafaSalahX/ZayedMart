@@ -7,6 +7,7 @@ import {
   setAuthSession,
 } from '../lib/api.js';
 import { playSuccessChime, speakArabicConfirmation } from '../lib/audio.js';
+import { formatTimeArabic } from '../lib/exportUtils.js';
 import {
   Badge,
   BottomSheet,
@@ -38,9 +39,9 @@ const KioskEmployeeCard = React.memo(function KioskEmployeeCard({ emp, onSelect 
       : emp.currentStatus === 'checked_out'
       ? emp.nextCheckInAvailability?.canCheckIn
         ? 'شفت جديد'
-        : `منصرف · يفتح ${
+        : `منصرف · يفتح ${formatTimeArabic(
             emp.nextCheckInAvailability?.windowOpenTimeStr || emp.shift_start || '08:00'
-          }`
+          )}`
       : 'تسجيل حضور';
 
   return (
@@ -477,11 +478,11 @@ export default function KioskLockView({
                       <div className="font-semibold text-sm">تم الانصراف من هذا الشفت</div>
                       <p className="text-xs m-0">
                         {selectedEmp.nextCheckInAvailability?.lockReasonArabic ||
-                          `يفتح الشفت القادم الساعة ${
+                          `يفتح الشفت القادم الساعة ${formatTimeArabic(
                             selectedEmp.nextCheckInAvailability?.windowOpenTimeStr ||
-                            selectedEmp.shift_start ||
-                            '08:00'
-                          }`}
+                              selectedEmp.shift_start ||
+                              '08:00'
+                          )}`}
                       </p>
                     </div>
                   )}

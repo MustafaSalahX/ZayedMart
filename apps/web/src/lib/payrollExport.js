@@ -8,6 +8,7 @@
 import { buildStyledWorksheet, XLSX_MIME } from './excelExport.js';
 import {
   downloadExcelCsv,
+  formatShiftRangeArabic,
   triggerBlobDownloadOrAndroidShare,
 } from './exportUtils.js';
 
@@ -287,7 +288,7 @@ function buildHrExportData(rows = [], meta = {}) {
     emp.name || '—',
     emp.department || '—',
     formatShiftModeLabel(emp),
-    `${emp.shift_start || '08:00'} - ${emp.shift_end || '20:00'}`,
+    formatShiftRangeArabic(emp.shift_start || '08:00', emp.shift_end || '20:00'),
     Number(emp.daysPresent || 0),
     Number(emp.daysAbsent || 0),
     Number(emp.daysExcusedAbsence || 0),

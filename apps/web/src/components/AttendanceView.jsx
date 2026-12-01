@@ -44,6 +44,7 @@ import {
 } from '../lib/api.js';
 import { playSuccessChime, speakArabicConfirmation } from '../lib/audio.js';
 import {
+  formatShiftRangeArabic,
   formatTimeArabic,
   exportDailyAttendanceExcel,
   buildAttendanceWhatsAppText,
@@ -486,10 +487,19 @@ export default function AttendanceView({
     [employees]
   );
 
+  const employeeById = useMemo(() => {
+    const map = new Map();
+    for (const emp of employees) {
+      if (emp?.id) map.set(emp.id, emp);
+    }
+    return map;
+  }, [employees]);
+
   const empCctvLogFlags = useMemo(() => {
     const map = new Map();
     for (const log of attendanceLogs) {
-      if (!log?.employee_id) continue;
+      if (!log?.employee_id || !employeeById.has(log.employee_id)) continue;
+      if (Number(log.auto_closed) === 1) continue;
       const entry = map.get(log.employee_id) || { hasPending: false, hasMismatch: false };
       const st = getLogCctvStatus(log);
       if (st === 'pending') entry.hasPending = true;
@@ -497,7 +507,7 @@ export default function AttendanceView({
       map.set(log.employee_id, entry);
     }
     return map;
-  }, [attendanceLogs]);
+  }, [attendanceLogs, employeeById]);
 
   const pendingCctvCount = useMemo(
     () =>
@@ -506,6 +516,18 @@ export default function AttendanceView({
         return st === 'pending' || Boolean(empCctvLogFlags.get(emp.id)?.hasPending);
       }).length,
     [employees, empCctvLogFlags]
+  );
+
+  const pendingCctvLogCount = useMemo(
+    () =>
+      attendanceLogs.filter(
+        (l) =>
+          l?.employee_id &&
+          employeeById.has(l.employee_id) &&
+          Number(l.auto_closed) !== 1 &&
+          getLogCctvStatus(l) === 'pending'
+      ).length,
+    [attendanceLogs, employeeById]
   );
 
   const mismatchCctvCount = useMemo(
@@ -557,21 +579,25 @@ export default function AttendanceView({
 
   const displayedLogs = useMemo(() => {
     if (statusFilter === 'pending_cctv') {
-      return attendanceLogs.filter((l) => getLogCctvStatus(l) === 'pending');
+      return attendanceLogs.filter(
+        (l) =>
+          l?.employee_id &&
+          employeeById.has(l.employee_id) &&
+          Number(l.auto_closed) !== 1 &&
+          getLogCctvStatus(l) === 'pending'
+      );
     }
     if (statusFilter === 'mismatch_cctv') {
-      return attendanceLogs.filter((l) => getLogCctvStatus(l) === 'mismatch');
+      return attendanceLogs.filter(
+        (l) =>
+          l?.employee_id &&
+          employeeById.has(l.employee_id) &&
+          Number(l.auto_closed) !== 1 &&
+          getLogCctvStatus(l) === 'mismatch'
+      );
     }
     return attendanceLogs;
-  }, [attendanceLogs, statusFilter]);
-
-  const employeeById = useMemo(() => {
-    const map = new Map();
-    for (const emp of employees) {
-      if (emp?.id) map.set(emp.id, emp);
-    }
-    return map;
-  }, [employees]);
+  }, [attendanceLogs, statusFilter, employeeById]);
 
   const presentCount = useMemo(
     () => employees.filter((e) => e.currentStatus === 'present').length,
@@ -600,10 +626,18 @@ export default function AttendanceView({
       employees.length - presentCount - onBreakCount - checkedOutCount
     );
     const unverifiedAttendanceCount = attendanceLogs.filter(
-      (l) => getLogCctvStatus(l) === 'pending'
+      (l) =>
+        l?.employee_id &&
+        employeeById.has(l.employee_id) &&
+        Number(l.auto_closed) !== 1 &&
+        getLogCctvStatus(l) === 'pending'
     ).length;
     const mismatchAttendanceCount = attendanceLogs.filter(
-      (l) => getLogCctvStatus(l) === 'mismatch'
+      (l) =>
+        l?.employee_id &&
+        employeeById.has(l.employee_id) &&
+        Number(l.auto_closed) !== 1 &&
+        getLogCctvStatus(l) === 'mismatch'
     ).length;
 
     return {
@@ -1138,7 +1172,11 @@ export default function AttendanceView({
   }
   if (canVerify) {
     secondaryFilterChips.push(
-      { id: 'pending_cctv', label: 'بانتظار الكاميرا', count: pendingCctvCount },
+      {
+        id: 'pending_cctv',
+        label: 'بانتظار الكاميرا',
+        count: pendingCctvLogCount || pendingCctvCount,
+      },
       {
         id: 'mismatch_cctv',
         label: 'تعارض كاميرا',
@@ -1223,8 +1261,9 @@ export default function AttendanceView({
 
     const metaParts = [
       emp.department,
-      `${emp.shift_start || '08:00'}–${emp.shift_end || '20:00'}`,
-      emp.checkInTime ? extractLocalHHMM(emp.checkInTime) : '',
+      formatShiftRangeArabic(emp.shift_start || '08:00', emp.shift_end || '20:00'),
+      emp.checkInTime ? `حضور ${formatTimeArabic(emp.checkInTime)}` : '',
+      emp.checkOutTime ? `انصراف ${formatTimeArabic(emp.checkOutTime)}` : '',
       isOwner && emp.emp_code ? `#${emp.emp_code}` : '',
     ].filter(Boolean);
 
@@ -1467,7 +1506,7 @@ export default function AttendanceView({
         />
         {observedTime && (
           <span className="num-ltr text-[11px] text-ink-muted">
-            DVR {observedTime}
+            DVR {formatTimeArabic(observedTime)}
           </span>
         )}
       </div>
@@ -1720,8 +1759,8 @@ export default function AttendanceView({
                             );
                           const punchStr = emp.checkInTime
                             ? emp.checkOutTime
-                              ? `${extractLocalHHMM(emp.checkInTime)} – ${extractLocalHHMM(emp.checkOutTime)}`
-                              : extractLocalHHMM(emp.checkInTime)
+                              ? `${formatTimeArabic(emp.checkInTime)} – ${formatTimeArabic(emp.checkOutTime)}`
+                              : formatTimeArabic(emp.checkInTime)
                             : '—';
 
                           return (
@@ -1766,7 +1805,10 @@ export default function AttendanceView({
                                   )}
                                 </div>
                                 <div className="num-ltr text-xs text-ink-muted">
-                                  {emp.shift_start || '08:00'}–{emp.shift_end || '20:00'}
+                                  {formatShiftRangeArabic(
+                                    emp.shift_start || '08:00',
+                                    emp.shift_end || '20:00'
+                                  )}
                                 </div>
                               </TableCell>
                               <TableCell>
@@ -1944,7 +1986,7 @@ export default function AttendanceView({
                             </TableCell>
                             <TableCell>
                               <div className="num-ltr text-sm font-medium text-ink">
-                                {extractLocalHHMM(log.timestamp) || '—'}
+                                {formatTimeArabic(log.timestamp) || '—'}
                               </div>
                               {(log.late_minutes > 0 || log.break_duration_minutes > 0) && (
                                 <div className="num-ltr text-xs text-ink-muted">
@@ -1988,7 +2030,7 @@ export default function AttendanceView({
                       log.recorded_by,
                       log.late_minutes > 0 ? `تأخير ${log.late_minutes}د` : '',
                       log.break_duration_minutes > 0 ? `بريك ${log.break_duration_minutes}د` : '',
-                      log.cctv_observed_time ? `DVR ${log.cctv_observed_time}` : '',
+                      log.cctv_observed_time ? `DVR ${formatTimeArabic(log.cctv_observed_time)}` : '',
                       log.note || log.break_reason || '',
                     ].filter(Boolean);
 
@@ -2040,7 +2082,7 @@ export default function AttendanceView({
 
                         <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-1.5 flex-wrap pt-1 sm:pt-0 shrink-0">
                           <span className="num-ltr text-xs font-medium text-ink-muted px-1">
-                            {extractLocalHHMM(log.timestamp)}
+                            {formatTimeArabic(log.timestamp)}
                           </span>
                           {renderLogActions(log, meta, logCctvStatus)}
                         </div>
@@ -2215,7 +2257,10 @@ export default function AttendanceView({
               open={Boolean(resolvedActiveEmployee)}
               onClose={() => !submitting && setActiveEmployee(null)}
               title={resolvedActiveEmployee.name || 'موظف'}
-              subtitle={`${resolvedActiveEmployee.department || '—'} · ${resolvedActiveEmployee.shift_start || '08:00'}–${resolvedActiveEmployee.shift_end || '20:00'} (${activeShiftLabel})`}
+              subtitle={`${resolvedActiveEmployee.department || '—'} · ${formatShiftRangeArabic(
+                resolvedActiveEmployee.shift_start || '08:00',
+                resolvedActiveEmployee.shift_end || '20:00'
+              )} (${activeShiftLabel})`}
               badge={
                 <StatusDot
                   tone={activeStatusMeta.tone}
@@ -2260,14 +2305,14 @@ export default function AttendanceView({
                       id: 'in',
                       label: 'الحضور',
                       value: resolvedActiveEmployee.checkInTime
-                        ? extractLocalHHMM(resolvedActiveEmployee.checkInTime)
+                        ? formatTimeArabic(resolvedActiveEmployee.checkInTime)
                         : '—',
                     },
                     {
                       id: 'out',
                       label: 'الانصراف',
                       value: resolvedActiveEmployee.checkOutTime
-                        ? extractLocalHHMM(resolvedActiveEmployee.checkOutTime)
+                        ? formatTimeArabic(resolvedActiveEmployee.checkOutTime)
                         : '—',
                     },
                     {
@@ -2433,7 +2478,7 @@ export default function AttendanceView({
                       !resolvedActiveEmployee.nextCheckInAvailability?.canCheckIn && (
                         <div className="text-xs text-ink-muted">
                           {resolvedActiveEmployee.nextCheckInAvailability?.lockReasonArabic ||
-                            `يفتح الشفت القادم الساعة ${resolvedActiveEmployee.nextCheckInAvailability?.windowOpenTimeStr || resolvedActiveEmployee.shift_start || '08:00'}`}
+                            `يفتح الشفت القادم الساعة ${formatTimeArabic(resolvedActiveEmployee.nextCheckInAvailability?.windowOpenTimeStr || resolvedActiveEmployee.shift_start || '08:00')}`}
                         </div>
                       )}
 

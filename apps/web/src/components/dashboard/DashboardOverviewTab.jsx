@@ -3,20 +3,12 @@ import { GroupedList, GroupedRow, StatusDot } from '../ui/index.js';
 import DashboardKpiBentoGrid from './DashboardKpiBentoGrid.jsx';
 import DashboardAttentionPanel from './DashboardAttentionPanel.jsx';
 import DashboardActivityFeed from './DashboardActivityFeed.jsx';
+import { formatTimeArabic } from '../../lib/exportUtils.js';
 
 function formatShortTime(ts) {
   if (!ts) return '';
-  try {
-    const d = new Date(ts);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleTimeString('en-GB', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-  } catch {
-    return '';
-  }
+  const formatted = formatTimeArabic(ts);
+  return formatted === '—' ? '' : formatted;
 }
 
 function buildDepartmentCoverage(employees = []) {

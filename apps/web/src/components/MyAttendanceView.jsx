@@ -8,6 +8,7 @@ import {
 } from '@zayed-mart/shared';
 import { apiRequest } from '../lib/api.js';
 import { playSuccessChime } from '../lib/audio.js';
+import { formatShiftRangeArabic, formatTimeArabic } from '../lib/exportUtils.js';
 import {
   Badge,
   Button,
@@ -153,8 +154,8 @@ const RequestTimelineRow = React.memo(function RequestTimelineRow({
     icon: 'history',
     tone: 'neutral',
   };
-  const submitHHMM = formatCairoHHMM(req.requested_at);
-  const approvedHHMM = formatCairoHHMM(req.approved_effective_at || req.reviewed_at);
+  const submitHHMM = formatTimeArabic(req.requested_at);
+  const approvedHHMM = formatTimeArabic(req.approved_effective_at || req.reviewed_at);
   const isPending = req.status === 'pending';
   const isApproved = req.status === 'approved';
   const isRejected = req.status === 'rejected';
@@ -607,8 +608,8 @@ export default function MyAttendanceView({
             <div className="grid grid-cols-3 gap-2 pt-3 border-t border-line">
               <div className="min-w-0">
                 <div className="text-[11px] text-ink-muted">وقت الحضور</div>
-                <div dir="ltr" className="num-ltr text-sm sm:text-base font-bold text-ink mt-0.5">
-                  {checkInTimestamp ? formatCairoHHMM(checkInTimestamp) : '—'}
+                <div className="num-ltr text-sm sm:text-base font-bold text-ink mt-0.5">
+                  {checkInTimestamp ? formatTimeArabic(checkInTimestamp) : '—'}
                 </div>
               </div>
 
@@ -663,8 +664,8 @@ export default function MyAttendanceView({
                     {REQUEST_TYPE_META[pendingRequest.request_type]?.label ||
                       pendingRequest.request_type}{' '}
                     · الساعة{' '}
-                    <span className="num-ltr font-semibold" dir="ltr">
-                      {formatCairoHHMM(pendingRequest.requested_at)}
+                    <span className="num-ltr font-semibold">
+                      {formatTimeArabic(pendingRequest.requested_at)}
                     </span>
                     {pendingRequest.requested_break_minutes > 0
                       ? ` · ${pendingRequest.requested_break_minutes} د (${pendingRequest.break_reason || 'استراحة'})`

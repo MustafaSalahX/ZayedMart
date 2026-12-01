@@ -7,7 +7,11 @@ import {
   zonedWallTimeToUtcDate,
 } from '@zayed-mart/shared';
 import { apiRequest, hasAnyPermission, hasPermission } from '../lib/api.js';
-import { formatTimeArabic, openWhatsAppShare } from '../lib/exportUtils.js';
+import {
+  formatShiftRangeArabic,
+  formatTimeArabic,
+  openWhatsAppShare,
+} from '../lib/exportUtils.js';
 import {
   buildHrWhatsAppSummary,
   exportHrAttendanceExcel,
@@ -1188,7 +1192,10 @@ export default function HrAttendanceView({
                                     {shiftBadge.label}
                                   </Badge>
                                   <span className="text-[11px] text-ink-muted num-ltr">
-                                    {emp.shift_start || '08:00'} - {emp.shift_end || '20:00'}
+                                    {formatShiftRangeArabic(
+                                      emp.shift_start || '08:00',
+                                      emp.shift_end || '20:00'
+                                    )}
                                   </span>
                                 </div>
                               </TableCell>
@@ -1706,7 +1713,11 @@ export default function HrAttendanceView({
 
                         <div className="flex items-center gap-3 flex-wrap text-xs text-ink-muted">
                           <span className="num-ltr">
-                            الشفت: {row.shift_start || '08:00'} - {row.shift_end || '20:00'}
+                            الشفت:{' '}
+                            {formatShiftRangeArabic(
+                              row.shift_start || '08:00',
+                              row.shift_end || '20:00'
+                            )}
                           </span>
                           {row.checkInAt && (
                             <span>

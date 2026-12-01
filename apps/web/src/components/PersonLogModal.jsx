@@ -8,6 +8,7 @@ import {
   formatCctvStatusArabic,
   formatQtyForExport,
   formatTimeArabic,
+  formatTimeWithSeconds,
   getCctvStatusType,
   openWhatsAppShare,
 } from '../lib/exportUtils.js';
@@ -330,7 +331,9 @@ export default function PersonLogModal({
                         )}
                       </div>
                       <span className="text-[11px] text-ink-muted num-ltr shrink-0">
-                        {al.timestamp ? new Date(al.timestamp).toLocaleString('ar-EG') : ''}
+                        {al.timestamp
+                          ? `${String(al.timestamp).slice(0, 10)} · ${formatTimeWithSeconds(al.timestamp)}`
+                          : ''}
                       </span>
                     </div>
                   ))}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_TIMEZONE, getZonedParts } from '@zayed-mart/shared';
 import { apiRequest } from '../lib/api.js';
 import { playSuccessChime } from '../lib/audio.js';
+import { formatTimeArabic } from '../lib/exportUtils.js';
 import {
   Badge,
   BottomSheet,
@@ -42,7 +43,7 @@ const PendingRequestCard = React.memo(function PendingRequestCard({
   const isBusy = busyId === req.id;
   const anyBusy = Boolean(busyId);
   const typeLabel = REQUEST_TYPE_LABELS[req.request_type] || req.request_type;
-  const submitHHMM = extractCairoHHMM(req.requested_at) || '—';
+  const submitHHMM = req.requested_at ? formatTimeArabic(req.requested_at) : '—';
 
   return (
     <div className="p-3.5 sm:p-4 rounded-[var(--g-radius-card)] bg-surface border border-line flex flex-col gap-3">

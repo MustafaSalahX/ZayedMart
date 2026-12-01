@@ -5,8 +5,10 @@
  */
 
 import {
+  DEFAULT_TIMEZONE,
   getScheduleWeekdayLabel,
   getWeekdayCodeFromDateKey,
+  getZonedParts,
   SCHEDULE_WEEKDAYS,
 } from '@zayed-mart/shared';
 import {
@@ -14,39 +16,71 @@ import {
   formatShiftDurationArabicClient,
 } from './api.js';
 
-export function formatTimeArabic(isoString) {
-  if (!isoString) return '—';
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return String(isoString);
-  const hours24 = d.getHours();
-  const mins = String(d.getMinutes()).padStart(2, '0');
-  const period = hours24 >= 12 ? 'م' : 'ص';
-  const hours12 = hours24 % 12 || 12;
-  return `${String(hours12).padStart(2, '0')}:${mins} ${period}`;
+function resolveCairoClockParts(isoOrHHMM) {
+  if (!isoOrHHMM) return null;
+  const raw = String(isoOrHHMM).trim();
+  if (!raw) return null;
+
+  const plainMatch = raw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (plainMatch) {
+    const h24 = Number(plainMatch[1]);
+    const mins = Number(plainMatch[2]);
+    const secs = plainMatch[3] ? Number(plainMatch[3]) : 0;
+    if (h24 >= 0 && h24 <= 23 && mins >= 0 && mins <= 59 && secs >= 0 && secs <= 59) {
+      return {
+        hours24: h24,
+        mins: String(mins).padStart(2, '0'),
+        secs: String(secs).padStart(2, '0'),
+      };
+    }
+  }
+
+  const d = isoOrHHMM instanceof Date ? isoOrHHMM : new Date(raw);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = getZonedParts(d, DEFAULT_TIMEZONE);
+  return {
+    hours24: parts.hour,
+    mins: String(parts.minute).padStart(2, '0'),
+    secs: String(parts.second).padStart(2, '0'),
+  };
+}
+
+export function formatTimeArabic(isoOrHHMM) {
+  if (!isoOrHHMM) return '—';
+  const parts = resolveCairoClockParts(isoOrHHMM);
+  if (!parts) return String(isoOrHHMM);
+  const period = parts.hours24 >= 12 ? 'مساءً' : 'صباحاً';
+  const hours12 = parts.hours24 % 12 || 12;
+  return `${String(hours12).padStart(2, '0')}:${parts.mins} ${period}`;
+}
+
+export function formatTimeCompactArabic(isoOrHHMM) {
+  if (!isoOrHHMM) return '—';
+  const parts = resolveCairoClockParts(isoOrHHMM);
+  if (!parts) return String(isoOrHHMM);
+  const period = parts.hours24 >= 12 ? 'م' : 'ص';
+  const hours12 = parts.hours24 % 12 || 12;
+  return `${String(hours12).padStart(2, '0')}:${parts.mins} ${period}`;
+}
+
+export function formatShiftRangeArabic(startHHMM = '08:00', endHHMM = '20:00') {
+  const s = formatTimeCompactArabic(startHHMM || '08:00');
+  const e = formatTimeCompactArabic(endHHMM || '20:00');
+  return `${s} – ${e}`;
 }
 
 export function formatTimeWithSeconds(isoString) {
   if (!isoString) return '—';
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return String(isoString);
-  return [d.getHours(), d.getMinutes(), d.getSeconds()]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':');
+  const parts = resolveCairoClockParts(isoString);
+  if (!parts) return String(isoString);
+  const period = parts.hours24 >= 12 ? 'مساءً' : 'صباحاً';
+  const hours12 = parts.hours24 % 12 || 12;
+  return `${String(hours12).padStart(2, '0')}:${parts.mins}:${parts.secs} ${period}`;
 }
 
 function formatObservedTimeArabic(raw) {
   const str = String(raw || '').trim();
   if (!str) return '';
-  const hhmm = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
-  if (hhmm) {
-    const h24 = Number(hhmm[1]);
-    const mins = hhmm[2];
-    if (!Number.isNaN(h24) && h24 >= 0 && h24 <= 23) {
-      const period = h24 >= 12 ? 'م' : 'ص';
-      const h12 = h24 % 12 || 12;
-      return `${String(h12).padStart(2, '0')}:${mins} ${period}`;
-    }
-  }
   return formatTimeArabic(str);
 }
 

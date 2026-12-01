@@ -1021,4 +1021,66 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     );
     assert.equal(kioskMine.status, 403);
   });
+
+  it('10. counts only active non-auto-closed pending logs for CCTV and clears carry-over logs via verify-all log_ids', async () => {
+    const todayKey = getCairoDateKey();
+    const yestKey = shiftDateKeyDays(todayKey, -1);
+
+    const carryEmpRes = await api(
+      '/api/employees',
+      'POST',
+      {
+        name: 'موظف شيفت ليلي كاميرا',
+        emp_code: '998',
+        department: 'منسقي ممرات',
+        shift_mode: 'shift_24h',
+        shift_start: '22:00',
+        shift_end: '22:00',
+        shift_duration_hours: 24,
+      },
+      ownerToken
+    );
+    assert.equal(carryEmpRes.status, 201);
+    const carryEmpId = carryEmpRes.json.employee.id;
+
+    // HR records a check_in on yesterday date_key (24h shift starting yesterday, pending CCTV)
+    const carryIn = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: carryEmpId,
+        action_type: 'check_in',
+        timestamp: zonedWallTimeToUtcDate(yestKey, '22:00', DEFAULT_TIMEZONE).toISOString(),
+        confirm_by_cctv: false,
+      },
+      hrToken
+    );
+    assert.equal(carryIn.status, 201);
+    const carryLogId = carryIn.json.log.id;
+
+    // Fetch bootstrap as CCTV -> carryLogId is included in unverified logs
+    const bootBefore = await api('/api/bootstrap', 'GET', undefined, cctvToken);
+    assert.equal(bootBefore.status, 200);
+    const hasCarry = bootBefore.json.attendanceLogs.some((l) => l.id === carryLogId);
+    assert.equal(hasCarry, true);
+    assert.ok(bootBefore.json.summary.unverifiedAttendanceCount >= 1);
+
+    // Clicking "اعتماد الكل" passes date_key + pending log_ids and clears ALL pending logs including carry-over!
+    const pendingIds = bootBefore.json.attendanceLogs
+      .filter((l) => l.cctv_status === 'pending' && Number(l.auto_closed) !== 1)
+      .map((l) => l.id);
+    const verifyAllRes = await api(
+      '/api/attendance/verify-all',
+      'POST',
+      { date_key: todayKey, log_ids: pendingIds },
+      cctvToken
+    );
+    assert.equal(verifyAllRes.status, 200);
+    assert.ok(verifyAllRes.json.count >= 1);
+
+    const bootAfter = await api('/api/bootstrap', 'GET', undefined, cctvToken);
+    assert.equal(bootAfter.status, 200);
+    assert.equal(bootAfter.json.summary.unverifiedAttendanceCount, 0);
+    assert.equal(bootAfter.json.summary.unverifiedEmployeeCount, 0);
+  });
 });

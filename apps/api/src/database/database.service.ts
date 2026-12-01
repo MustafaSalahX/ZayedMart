@@ -4162,6 +4162,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     let lateCount = 0;
     let unverifiedAttendanceCount = 0;
     let mismatchAttendanceCount = 0;
+    const unverifiedEmployeeIds = new Set<string>();
     let scheduledOffCount = 0;
     let scheduledOffAbsentCount = 0;
 
@@ -4175,11 +4176,14 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
     if (canAttendance) {
       for (const log of attendanceLogs) {
+        if (!log?.employee_id || !empById.has(log.employee_id)) continue;
+        if (Number(log.auto_closed) === 1) continue;
         const cctvSt = resolveLogCctvStatus(log);
         if (cctvSt === 'mismatch') {
           mismatchAttendanceCount += 1;
         } else if (cctvSt === 'pending') {
           unverifiedAttendanceCount += 1;
+          unverifiedEmployeeIds.add(String(log.employee_id));
         }
       }
     }
@@ -4841,6 +4845,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         pendingAutoClosedCount,
         lateCount: canReadAttendanceLogs ? lateCount : 0,
         unverifiedAttendanceCount: canReadAttendanceLogs ? unverifiedAttendanceCount : 0,
+        unverifiedEmployeeCount: canReadAttendanceLogs ? unverifiedEmployeeIds.size : 0,
         mismatchAttendanceCount: canReadAttendanceLogs ? mismatchAttendanceCount : 0,
         unloadingTrucksCount: canTrucks ? unloadingTrucksCount : 0,
         completedTrucksCount: canTrucks ? completedTrucksCount : 0,
