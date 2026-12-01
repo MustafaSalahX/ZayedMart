@@ -4,8 +4,10 @@ import { AttendanceModule } from './attendance/attendance.module';
 import { AuthModule } from './auth/auth.module';
 import { BootstrapModule } from './bootstrap/bootstrap.module';
 import { ChatModule } from './chat/chat.module';
+import { ChefModule } from './chef/chef.module';
 import { AuthGuard } from './common/guards/auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
+import { CustomerServiceModule } from './customer-service/customer-service.module';
 import { DatabaseModule } from './database/database.module';
 import { EmployeesModule } from './employees/employees.module';
 import { HrModule } from './hr/hr.module';
@@ -41,6 +43,8 @@ import { WalkieModule } from './walkie/walkie.module';
     HrModule,
     PayrollModule,
     ProfileModule,
+    ChefModule,
+    CustomerServiceModule,
   ],
   providers: [
     {
