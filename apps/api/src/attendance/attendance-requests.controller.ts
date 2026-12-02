@@ -493,10 +493,13 @@ export class AttendanceRequestsController {
       if (empIds.length > 0) {
         const placeholders = empIds.map(() => '?').join(', ');
         const empRows = await this.db.queryAll<any>(
-          `SELECT id, emp_code, shift_start, shift_end, shift_mode, avatar_color, avatar_url, avatar_preset
-           FROM employees WHERE id IN (${placeholders})`,
+          `SELECT * FROM employees WHERE id IN (${placeholders})`,
           empIds
         );
+        if (this.db.needsProfileAvatarFallback && !this.db.schemaCaps.employeesAvatars) {
+          const avatarMap = await this.db.loadProfileAvatarsMap();
+          this.db.applyProfileAvatarMap(avatarMap, { employees: empRows });
+        }
         for (const e of empRows) {
           empMap.set(e.id, e);
         }
@@ -509,9 +512,11 @@ export class AttendanceRequestsController {
           emp_code: emp?.emp_code || '',
           shift_start: emp?.shift_start || '08:00',
           shift_end: emp?.shift_end || '20:00',
-          shift_mode: emp?.shift_mode || 'standard',
+          shift_mode:
+            emp?.shift_mode || (emp ? resolveEmployeeShiftConfig(emp).shiftMode : 'standard'),
           avatar_color: emp?.avatar_color || '#22A05B',
           avatar_url: emp?.avatar_url || '',
+          avatar_preset: emp?.avatar_preset || '',
         };
       });
 

@@ -2524,5 +2524,24 @@ describe('Legacy Unmigrated Schema Compatibility E2E (missing v4.2 CCTV & v4.3 a
     const selfDelete = await api('/api/profile/me/avatar', 'DELETE', undefined, token);
     assert.equal(selfDelete.status, 200);
     assert.equal(selfDelete.json.user.own_avatar_url, '');
+
+    // 5) Attendance Requests Gate (/pending and /list) must NOT fail with missing employees.shift_mode column
+    const legacyReq = await api(
+      '/api/attendance-requests',
+      'POST',
+      { request_type: 'break_start', requested_break_minutes: 15, break_reason: 'بريك على سكيما قديمة' },
+      cashierToken
+    );
+    assert.equal(legacyReq.status, 201, `Legacy request create failed: ${JSON.stringify(legacyReq.json)}`);
+
+    const [legacyPending, legacyList] = await Promise.all([
+      api('/api/attendance-requests/pending?status=pending', 'GET', undefined, token),
+      api('/api/attendance-requests/list?status=all', 'GET', undefined, token),
+    ]);
+    assert.equal(legacyPending.status, 200, `Legacy /pending failed: ${JSON.stringify(legacyPending.json)}`);
+    assert.equal(legacyList.status, 200, `Legacy /list failed: ${JSON.stringify(legacyList.json)}`);
+    const foundLegacyReq = legacyPending.json.requests.find((r) => r.employee_id === empId);
+    assert.ok(foundLegacyReq, 'Expected cashier pending request in /pending');
+    assert.equal(foundLegacyReq.shift_mode, 'standard');
   });
 });

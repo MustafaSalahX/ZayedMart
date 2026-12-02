@@ -1086,15 +1086,19 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
 
   it('11. supports 2nd/Extra Shift same-day self-request after check-out, creates independent shift with late=0, and keeps Kiosk lock intact', async () => {
     const todayKey = getCairoDateKey();
+    const nowMs = Date.now();
+    const todayStartMs = zonedWallTimeToUtcDate(todayKey, '00:00', DEFAULT_TIMEZONE).getTime();
+    const morningInIso = new Date(Math.max(todayStartMs + 60_000, nowMs - 3 * 3600_000)).toISOString();
+    const morningOutIso = new Date(Math.max(todayStartMs + 120_000, nowMs - 5 * 60_000)).toISOString();
 
-    // 1) Shift 1 (Morning check-in then check-out) for Customer Service employee (not checked in yet in v6)
+    // 1) Shift 1 (check-in then check-out strictly before now) for Customer Service employee
     const morningIn = await api(
       '/api/attendance',
       'POST',
       {
         employee_id: csEmpId,
         action_type: 'check_in',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '08:00', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: morningInIso,
       },
       managerToken
     );
@@ -1107,7 +1111,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
       {
         employee_id: csEmpId,
         action_type: 'check_out',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '14:00', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: morningOutIso,
       },
       managerToken
     );
@@ -1146,11 +1150,11 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     );
     const extraReqId = extraReq.json.request.id;
 
-    // 5) Authority approves the 2nd-shift request (adjusting evening time to 19:00 Cairo)
+    // 5) Authority approves the 2nd-shift request (using submitted timestamp)
     const approveExtra = await api(
       `/api/attendance-requests/${extraReqId}/approve`,
       'POST',
-      { adjusted_time_hhmm: '19:00' },
+      {},
       cctvToken
     );
     assert.equal(approveExtra.status, 200, `Approve failed: ${JSON.stringify(approveExtra.json)}`);
@@ -1239,14 +1243,14 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     assert.equal(samiLogin.status, 200, `Login failed: ${JSON.stringify(samiLogin.json)}`);
     const samiToken = samiLogin.json.token;
 
-    // 1) Shift 1 (01:00 -> 05:00 Cairo)
+    // 1) Shift 1 (00:05 -> 00:35 Cairo)
     const s1In = await api(
       '/api/attendance',
       'POST',
       {
         employee_id: samiEmpId,
         action_type: 'check_in',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '01:00', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: zonedWallTimeToUtcDate(todayKey, '00:05', DEFAULT_TIMEZONE).toISOString(),
       },
       managerToken
     );
@@ -1259,7 +1263,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
       {
         employee_id: samiEmpId,
         action_type: 'check_out',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '05:00', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: zonedWallTimeToUtcDate(todayKey, '00:35', DEFAULT_TIMEZONE).toISOString(),
       },
       managerToken
     );
@@ -1282,7 +1286,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     const approveReopen = await api(
       `/api/attendance-requests/${reopenReq.json.request.id}/approve`,
       'POST',
-      { adjusted_time_hhmm: '05:30' },
+      { adjusted_time_hhmm: '00:40' },
       cctvToken
     );
     assert.equal(approveReopen.status, 200, `Approve reopen failed: ${JSON.stringify(approveReopen.json)}`);
@@ -1290,14 +1294,14 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     const s2Id = approveReopen.json.log.shift_id;
     assert.ok(s2Id && s2Id !== s1Id, 'Reopen new shift must create a brand new shift row');
 
-    // Check out Shift 2 at 09:30 Cairo (4 hours = 240 min)
+    // Check out Shift 2 at 01:10 Cairo (30 min)
     const s2Out = await api(
       '/api/attendance',
       'POST',
       {
         employee_id: samiEmpId,
         action_type: 'check_out',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '09:30', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: zonedWallTimeToUtcDate(todayKey, '01:10', DEFAULT_TIMEZONE).toISOString(),
       },
       managerToken
     );
@@ -1320,7 +1324,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     const approveOt = await api(
       `/api/attendance-requests/${otReq.json.request.id}/approve`,
       'POST',
-      { adjusted_time_hhmm: '10:00' },
+      { adjusted_time_hhmm: '01:15' },
       hrToken
     );
     assert.equal(approveOt.status, 200);
@@ -1334,7 +1338,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
       {
         employee_id: samiEmpId,
         action_type: 'check_out',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '12:00', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: zonedWallTimeToUtcDate(todayKey, '03:15', DEFAULT_TIMEZONE).toISOString(),
       },
       managerToken
     );
@@ -1348,7 +1352,7 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
         employee_id: samiEmpId,
         action_type: 'check_in',
         check_in_mode: 'reopen_new_shift',
-        timestamp: zonedWallTimeToUtcDate(todayKey, '12:30', DEFAULT_TIMEZONE).toISOString(),
+        timestamp: zonedWallTimeToUtcDate(todayKey, '03:20', DEFAULT_TIMEZONE).toISOString(),
       },
       managerToken
     );
