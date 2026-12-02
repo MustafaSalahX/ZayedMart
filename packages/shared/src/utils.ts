@@ -94,28 +94,33 @@ export function computeShiftDurationHours(
   if (shiftMode === 'shift_24h') {
     return 24;
   }
-  if (
+  const hasExplicit =
     explicitDurationHours !== undefined &&
     explicitDurationHours !== null &&
     Number.isFinite(Number(explicitDurationHours)) &&
-    Number(explicitDurationHours) > 0
-  ) {
+    Number(explicitDurationHours) > 0;
+  if (shiftMode === 'flexible' && hasExplicit) {
     const clamped = Math.min(24, Math.max(4, Number(explicitDurationHours)));
     return Math.round(clamped * 10) / 10;
   }
-  if (!shiftStart || !shiftEnd || !/^\d{2}:\d{2}$/.test(shiftStart) || !/^\d{2}:\d{2}$/.test(shiftEnd)) {
-    return 12;
+  if (shiftStart && shiftEnd && /^\d{2}:\d{2}$/.test(shiftStart) && /^\d{2}:\d{2}$/.test(shiftEnd)) {
+    const [sh, sm] = shiftStart.split(':').map(Number);
+    const [eh, em] = shiftEnd.split(':').map(Number);
+    const startTotalMin = sh * 60 + sm;
+    let endTotalMin = eh * 60 + em;
+    if (endTotalMin <= startTotalMin) {
+      endTotalMin += 24 * 60;
+    }
+    const diffHours = (endTotalMin - startTotalMin) / 60;
+    if (diffHours > 0 && diffHours <= 24) {
+      return Math.round(diffHours * 10) / 10;
+    }
   }
-  const [sh, sm] = shiftStart.split(':').map(Number);
-  const [eh, em] = shiftEnd.split(':').map(Number);
-  const startTotalMin = sh * 60 + sm;
-  let endTotalMin = eh * 60 + em;
-  if (endTotalMin <= startTotalMin) {
-    endTotalMin += 24 * 60;
+  if (hasExplicit) {
+    const clamped = Math.min(24, Math.max(4, Number(explicitDurationHours)));
+    return Math.round(clamped * 10) / 10;
   }
-  const diffHours = (endTotalMin - startTotalMin) / 60;
-  if (diffHours <= 0 || diffHours > 24) return 12;
-  return Math.round(diffHours * 10) / 10;
+  return 12;
 }
 
 export function formatShiftDurationArabic(hours: number): string {

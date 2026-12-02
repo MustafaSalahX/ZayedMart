@@ -11,6 +11,7 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  addHoursToHHMM,
   computeShiftDurationHours,
   inferDefaultRoleFromDepartment,
   normalizeDigits,
@@ -54,42 +55,59 @@ function normalizeWeeklyCalendarJson(raw: unknown, fallback = '{}'): string {
   return fallback;
 }
 
+function normalizeHHMMField(raw: unknown, fallback = '08:00'): string {
+  const clean = normalizeDigits(String(raw ?? '')).trim();
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(clean);
+  if (!match) return fallback;
+  return `${String(Number(match[1])).padStart(2, '0')}:${match[2]}`;
+}
+
 function resolveEmployeeV5Fields(body: any, existing?: any) {
-  const shift_start = String(body?.shift_start ?? existing?.shift_start ?? '08:00').trim() || '08:00';
-  const shift_end = String(body?.shift_end ?? existing?.shift_end ?? '20:00').trim() || '20:00';
+  const shift_start = normalizeHHMMField(body?.shift_start ?? existing?.shift_start, '08:00');
+  let shift_end = normalizeHHMMField(body?.shift_end ?? existing?.shift_end, '20:00');
   const branch_id = String(body?.branch_id ?? existing?.branch_id ?? 'main').trim() || 'main';
 
   const rawMode = String(body?.shift_mode ?? existing?.shift_mode ?? '').trim();
-  const explicitHours = parseNonNegativeRate(
-    body?.shift_duration_hours ?? existing?.shift_duration_hours,
-    0
-  );
+  const bodyDuration = parseNonNegativeRate(body?.shift_duration_hours, 0);
+  const existingEndNormalized = existing?.shift_end
+    ? normalizeHHMMField(existing.shift_end, '20:00')
+    : undefined;
 
+  let shift_mode: string;
   let shift_duration_hours: number;
+
   if (rawMode === 'shift_24h') {
-    shift_duration_hours = 24;
-  } else if (explicitHours >= 4 && explicitHours <= 24) {
-    shift_duration_hours = Math.round(explicitHours * 10) / 10;
-  } else {
-    shift_duration_hours = computeShiftDurationHours(
-      shift_start,
-      shift_end,
-      VALID_SHIFT_MODES.has(rawMode) ? rawMode : undefined,
-      null
-    );
-  }
-
-  let shift_mode = 'standard';
-  if (VALID_SHIFT_MODES.has(rawMode)) {
-    shift_mode = rawMode;
-  } else if (shift_duration_hours === 24) {
     shift_mode = 'shift_24h';
-  } else if (shift_end <= shift_start) {
-    shift_mode = 'night_cross_day';
-  }
-
-  if (shift_mode === 'shift_24h') {
     shift_duration_hours = 24;
+    shift_end = shift_start;
+  } else {
+    if (bodyDuration >= 4 && bodyDuration <= 24) {
+      const endMatchesExisting =
+        existingEndNormalized !== undefined && shift_end === existingEndNormalized;
+      const wallForCurrentTimes = computeShiftDurationHours(shift_start, shift_end);
+      if (body?.shift_end === undefined || (endMatchesExisting && Math.abs(bodyDuration - wallForCurrentTimes) > 0.05)) {
+        shift_end = addHoursToHHMM(shift_start, bodyDuration);
+      }
+    }
+
+    const wallHours = computeShiftDurationHours(shift_start, shift_end);
+    if (rawMode === 'flexible') {
+      shift_mode = 'flexible';
+      shift_duration_hours =
+        bodyDuration >= 4 && bodyDuration <= 24
+          ? Math.round(bodyDuration * 10) / 10
+          : wallHours;
+    } else {
+      shift_duration_hours = wallHours;
+      if (wallHours === 24) {
+        shift_mode = 'shift_24h';
+        shift_end = shift_start;
+      } else if (shift_end < shift_start) {
+        shift_mode = 'night_cross_day';
+      } else {
+        shift_mode = 'standard';
+      }
+    }
   }
 
   const weekly_calendar_json = normalizeWeeklyCalendarJson(
@@ -307,6 +325,13 @@ export class EmployeesController {
       }
 
       const created = await this.db.queryOne<any>('SELECT * FROM employees WHERE id = ?', [id]);
+      const enrichedCreated = created
+        ? {
+            ...created,
+            shift_mode: created.shift_mode || v5.shift_mode,
+            shift_duration_hours: Number(created.shift_duration_hours || 0) || v5.shift_duration_hours,
+          }
+        : created;
       await this.db.syncEmployeeLoginAccount(created, {
         system_role: resolvedRole,
         login_enabled: login_enabled ? 1 : 0,
@@ -324,7 +349,7 @@ export class EmployeesController {
       });
 
       await this.realtime.broadcastStoreUpdate('employee_add');
-      return res.status(201).json({ ok: true, employee: created });
+      return res.status(201).json({ ok: true, employee: enrichedCreated });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -572,9 +597,16 @@ export class EmployeesController {
         );
       }
 
-      const updatedEmp = await this.db.queryOne('SELECT * FROM employees WHERE id = ?', [
+      const updatedEmp = await this.db.queryOne<any>('SELECT * FROM employees WHERE id = ?', [
         existing.id,
       ]);
+      const enrichedUpdated = updatedEmp
+        ? {
+            ...updatedEmp,
+            shift_mode: updatedEmp.shift_mode || v5.shift_mode,
+            shift_duration_hours: Number(updatedEmp.shift_duration_hours || 0) || v5.shift_duration_hours,
+          }
+        : updatedEmp;
       await this.db.syncEmployeeLoginAccount(updatedEmp, {
         system_role: resolvedRole,
         login_enabled: login_enabled ? 1 : 0,
@@ -583,7 +615,7 @@ export class EmployeesController {
       });
 
       await this.realtime.broadcastStoreUpdate('employee_edit');
-      return res.json({ ok: true, employee: updatedEmp });
+      return res.json({ ok: true, employee: enrichedUpdated });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }

@@ -2543,5 +2543,26 @@ describe('Legacy Unmigrated Schema Compatibility E2E (missing v4.2 CCTV & v4.3 a
     const foundLegacyReq = legacyPending.json.requests.find((r) => r.employee_id === empId);
     assert.ok(foundLegacyReq, 'Expected cashier pending request in /pending');
     assert.equal(foundLegacyReq.shift_mode, 'standard');
+
+    // 6) Updating shift to 18:00 + 10h on legacy schema (no shift_mode/shift_duration_hours DB columns) persists 04:00 & reflects night_cross_day / 10h
+    const legacyShiftUpd = await api(
+      `/api/employees/${empId}`,
+      'PUT',
+      { shift_start: '18:00', shift_duration_hours: 10 },
+      token
+    );
+    assert.equal(legacyShiftUpd.status, 200);
+    assert.equal(legacyShiftUpd.json.employee.shift_start, '18:00');
+    assert.equal(legacyShiftUpd.json.employee.shift_end, '04:00');
+    assert.equal(legacyShiftUpd.json.employee.shift_mode, 'night_cross_day');
+    assert.equal(legacyShiftUpd.json.employee.shift_duration_hours, 10);
+
+    const legacyBootAfterUpd = await api('/api/bootstrap', 'GET', undefined, token);
+    assert.equal(legacyBootAfterUpd.status, 200);
+    const legacyEmpBoot = legacyBootAfterUpd.json.employees.find((e) => e.id === empId);
+    assert.equal(legacyEmpBoot.shift_start, '18:00');
+    assert.equal(legacyEmpBoot.shift_end, '04:00');
+    assert.equal(legacyEmpBoot.shift_mode, 'night_cross_day');
+    assert.equal(legacyEmpBoot.shiftDurationHours, 10);
   });
 });

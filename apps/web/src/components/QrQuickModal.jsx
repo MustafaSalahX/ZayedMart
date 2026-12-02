@@ -9,6 +9,7 @@ import {
   formatShiftDurationArabicClient,
 } from '../lib/api.js';
 import { playSuccessChime, speakArabicConfirmation } from '../lib/audio.js';
+import { formatShiftRangeArabic } from '../lib/exportUtils.js';
 import {
   BottomSheet,
   BrandLogo,
@@ -370,11 +371,20 @@ export default function QrQuickModal({
     const cardsHtml = cardsList
       .map((emp) => {
         const qrSrc = qrMap[emp.id] || '';
-        const shiftText = `${emp.shift_start || '08:00'} -> ${emp.shift_end || '20:00'}`;
+        const shiftText = formatShiftRangeArabic(
+          emp.shift_start || '08:00',
+          emp.shift_end || '20:00'
+        );
         const shiftDurLabel =
           emp.shiftDurationLabel ||
           formatShiftDurationArabicClient(
-            emp.shiftDurationHours || computeShiftDurationHoursClient(emp.shift_start, emp.shift_end)
+            emp.shiftDurationHours ||
+              computeShiftDurationHoursClient(
+                emp.shift_start,
+                emp.shift_end,
+                emp.shift_mode,
+                emp.shift_duration_hours
+              )
           );
         return `
           <div class="badge-card">
@@ -841,11 +851,23 @@ export default function QrQuickModal({
                         {emp.department}
                         {emp.role_title ? ` · ${emp.role_title}` : ''}
                       </div>
-                      <div className="text-[11px] text-ink-muted num-ltr">
-                        {emp.shift_start || '08:00'} – {emp.shift_end || '20:00'} (
-                        {emp.shiftDurationHours ||
-                          computeShiftDurationHoursClient(emp.shift_start, emp.shift_end)}
-                        h)
+                      <div className="text-[11px] text-ink-muted">
+                        {formatShiftRangeArabic(
+                          emp.shift_start || '08:00',
+                          emp.shift_end || '20:00'
+                        )}{' '}
+                        (
+                        <span className="num-ltr">
+                          {emp.shiftDurationHours ||
+                            computeShiftDurationHoursClient(
+                              emp.shift_start,
+                              emp.shift_end,
+                              emp.shift_mode,
+                              emp.shift_duration_hours
+                            )}
+                          س
+                        </span>
+                        )
                       </div>
                       <div className="pt-1">
                         <Button

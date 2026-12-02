@@ -1500,4 +1500,137 @@ describe('ZayedMart v6.0 Enterprise E2E (14 Roles, Editable Break, Grant Permiss
     assert.equal(forgottenShift.auto_closed, 1);
     assert.equal(forgottenAutoLogs.length, 1);
   });
+
+  it('14. persists 10h cross-day shift (18:00 -> 04:00), computes accurate metrics, and syncs PUT /api/attendance/:id log edits to attendance_shifts', async () => {
+    const todayKey = getCairoDateKey();
+    const tomorrowKey = shiftDateKeyDays(todayKey, 1);
+
+    // Create a fresh employee and test updating via start + duration only (18:00 + 10h => 04:00)
+    const createEmp = await api(
+      '/api/employees',
+      'POST',
+      {
+        name: 'وليد شفت ليلي',
+        emp_code: '916',
+        department: 'كاشير',
+        shift_start: '08:00',
+        shift_end: '20:00',
+        shift_mode: 'standard',
+        shift_duration_hours: 12,
+      },
+      ownerToken
+    );
+    assert.equal(createEmp.status, 201);
+    const waleedId = createEmp.json.employee.id;
+
+    // 1) Update start + duration_hours = 10 WITHOUT sending shift_end => auto-computes shift_end = 04:00, night_cross_day
+    const updDurationOnly = await api(
+      `/api/employees/${waleedId}`,
+      'PUT',
+      {
+        name: 'وليد شفت ليلي',
+        shift_start: '18:00',
+        shift_duration_hours: 10,
+      },
+      ownerToken
+    );
+    assert.equal(updDurationOnly.status, 200);
+    assert.equal(updDurationOnly.json.employee.shift_start, '18:00');
+    assert.equal(updDurationOnly.json.employee.shift_end, '04:00');
+    assert.equal(updDurationOnly.json.employee.shift_mode, 'night_cross_day');
+    assert.equal(updDurationOnly.json.employee.shift_duration_hours, 10);
+
+    // 2) Reset back to 08:00->20:00 (12h), then send explicit 18:00 -> 04:00 EVEN with stale mode='standard', dur=12 => normalizes to night_cross_day & 10h
+    await api(
+      `/api/employees/${waleedId}`,
+      'PUT',
+      {
+        name: 'وليد شفت ليلي',
+        shift_start: '08:00',
+        shift_end: '20:00',
+        shift_mode: 'standard',
+        shift_duration_hours: 12,
+      },
+      ownerToken
+    );
+    const updStaleMode = await api(
+      `/api/employees/${waleedId}`,
+      'PUT',
+      {
+        name: 'وليد شفت ليلي',
+        shift_start: '18:00',
+        shift_end: '04:00',
+        shift_mode: 'standard',
+        shift_duration_hours: 12,
+      },
+      ownerToken
+    );
+    assert.equal(updStaleMode.status, 200);
+    assert.equal(updStaleMode.json.employee.shift_mode, 'night_cross_day');
+    assert.equal(updStaleMode.json.employee.shift_duration_hours, 10);
+
+    // Check bootstrap reflects normalized values
+    const bootRes = await api('/api/bootstrap', 'GET', undefined, ownerToken);
+    assert.equal(bootRes.status, 200);
+    const waleedBoot = bootRes.json.employees.find((e) => e.id === waleedId);
+    assert.equal(waleedBoot.shift_start, '18:00');
+    assert.equal(waleedBoot.shift_end, '04:00');
+    assert.equal(waleedBoot.shift_mode, 'night_cross_day');
+    assert.equal(waleedBoot.shiftDurationHours, 10);
+    assert.equal(waleedBoot.scheduledShiftMinutes, 600);
+
+    // 3) Check in at todayKey 18:05 Cairo (within 10m grace), out at tomorrowKey 04:05 Cairo => 0 late, 600 net min (10h), 0 OT
+    const inRes = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: waleedId,
+        action_type: 'check_in',
+        timestamp: zonedWallTimeToUtcDate(todayKey, '18:05', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(inRes.status, 201);
+    const nightShiftId = inRes.json.log.shift_id;
+    assert.equal(inRes.json.log.late_minutes, 0);
+
+    const outRes = await api(
+      '/api/attendance',
+      'POST',
+      {
+        employee_id: waleedId,
+        action_type: 'check_out',
+        timestamp: zonedWallTimeToUtcDate(tomorrowKey, '04:05', DEFAULT_TIMEZONE).toISOString(),
+      },
+      managerToken
+    );
+    assert.equal(outRes.status, 201);
+    const outLogId = outRes.json.log.id;
+
+    // 4) Edit checkout log via PUT /api/attendance/:id to tomorrowKey 05:05 Cairo (+65m OT after 04:00) => attendance_shifts syncs to 660 net, 65 OT
+    const editOutRes = await api(
+      `/api/attendance/${outLogId}`,
+      'PUT',
+      {
+        timestamp: zonedWallTimeToUtcDate(tomorrowKey, '05:05', DEFAULT_TIMEZONE).toISOString(),
+      },
+      ownerToken
+    );
+    assert.equal(editOutRes.status, 200);
+
+    const verifyDb = new DatabaseSync(dbPath);
+    let nightShiftRow;
+    try {
+      nightShiftRow = verifyDb
+        .prepare('SELECT * FROM attendance_shifts WHERE id = ?')
+        .get(nightShiftId);
+    } finally {
+      verifyDb.close();
+    }
+    assert.equal(nightShiftRow.shift_date_key, todayKey);
+    assert.equal(nightShiftRow.scheduled_duration_minutes, 600);
+    assert.equal(nightShiftRow.late_minutes, 0);
+    assert.equal(nightShiftRow.net_worked_minutes, 660);
+    assert.equal(nightShiftRow.overtime_minutes, 65);
+  });
 });

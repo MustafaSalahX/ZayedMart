@@ -64,9 +64,27 @@ export function formatTimeCompactArabic(isoOrHHMM) {
 }
 
 export function formatShiftRangeArabic(startHHMM = '08:00', endHHMM = '20:00') {
-  const s = formatTimeCompactArabic(startHHMM || '08:00');
-  const e = formatTimeCompactArabic(endHHMM || '20:00');
-  return `${s} – ${e}`;
+  const startParts = resolveCairoClockParts(startHHMM || '08:00');
+  const endParts = resolveCairoClockParts(endHHMM || '20:00');
+  if (!startParts || !endParts) {
+    return `${formatTimeCompactArabic(startHHMM || '08:00')} – ${formatTimeCompactArabic(endHHMM || '20:00')}`;
+  }
+  const formatClock = (parts) => {
+    const period = parts.hours24 >= 12 ? 'م' : 'ص';
+    const h12 = String(parts.hours24 % 12 || 12).padStart(2, '0');
+    return { time: `${h12}:${parts.mins}`, period };
+  };
+  const s = formatClock(startParts);
+  const e = formatClock(endParts);
+  const startMin = startParts.hours24 * 60 + Number(startParts.mins);
+  const endMin = endParts.hours24 * 60 + Number(endParts.mins);
+  if (startMin === endMin) {
+    return `\u206724 ساعة · من \u2066${s.time}\u2069 ${s.period}\u2069`;
+  }
+  const crossesMidnight = endMin < startMin;
+  return `\u2067من \u2066${s.time}\u2069 ${s.period} إلى \u2066${e.time}\u2069 ${e.period}${
+    crossesMidnight ? ' (اليوم التالي)' : ''
+  }\u2069`;
 }
 
 export function formatTimeWithSeconds(isoString) {

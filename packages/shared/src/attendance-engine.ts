@@ -379,6 +379,16 @@ function minutesToHHMM(totalMinutes: number): string {
   return `${pad2(Math.floor(normalized / 60))}:${pad2(normalized % 60)}`;
 }
 
+/**
+ * Adds `hours` to an `HH:MM` wall-clock time modulo 24 hours, returning `HH:MM`.
+ */
+export function addHoursToHHMM(startHHMM: string, hours: number): string {
+  const safeStart = parseHHMM(startHHMM, '08:00');
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0) return safeStart;
+  return minutesToHHMM(hhmmToMinutes(safeStart) + Math.round(h * 60));
+}
+
 function clampDurationHours(raw: unknown): number | null {
   if (raw === null || raw === undefined || raw === '') return null;
   const num = Number(raw);
@@ -609,6 +619,9 @@ export function resolveEmployeeShiftConfig(
   const parsedEnd = hasRawEnd ? rawEndStr!.trim() : null;
 
   let durationHours: number;
+  const usedOverrideDurationOnly =
+    overrideDuration !== null && explicitOverrideEnd === undefined && explicitMode !== 'shift_24h';
+
   if (explicitMode === 'shift_24h') {
     durationHours = 24;
   } else if (explicitMode === 'flexible') {
@@ -624,33 +637,43 @@ export function resolveEmployeeShiftConfig(
     } else {
       durationHours = 12;
     }
-  } else if (overrideDuration !== null && explicitOverrideEnd === undefined) {
-    durationHours = overrideDuration;
+  } else if (usedOverrideDurationOnly) {
+    durationHours = overrideDuration!;
   } else if (parsedEnd) {
     if (parsedEnd === shiftStart) {
-      durationHours = 24;
-    } else if (empDuration === 24) {
       durationHours = 24;
     } else {
       const startM = hhmmToMinutes(shiftStart);
       let endM = hhmmToMinutes(parsedEnd);
       if (endM <= startM) endM += 1440;
       const wallHours = Math.round(((endM - startM) / 60) * 10) / 10;
-      durationHours = clampDurationHours(wallHours) ?? 12;
+      durationHours =
+        wallHours >= 1 && wallHours <= 24 ? wallHours : clampDurationHours(wallHours) ?? 12;
     }
   } else {
     durationHours = overrideDuration ?? empDuration ?? 12;
   }
 
+  const startMinutes = hhmmToMinutes(shiftStart);
+  const preliminaryDurationMinutes = Math.round(durationHours * 60);
+  const effectiveEndForMode =
+    explicitMode === 'flexible' || explicitMode === 'shift_24h' || usedOverrideDurationOnly || !parsedEnd
+      ? minutesToHHMM(startMinutes + preliminaryDurationMinutes)
+      : parsedEnd;
+
   let shiftMode: ShiftMode;
-  if (explicitMode) {
+  if (explicitMode === 'flexible' || explicitMode === 'shift_24h') {
     shiftMode = explicitMode;
   } else if (durationHours === 24) {
     shiftMode = 'shift_24h';
+  } else if (
+    usedOverrideDurationOnly
+      ? startMinutes + preliminaryDurationMinutes > 1440
+      : effectiveEndForMode < shiftStart
+  ) {
+    shiftMode = 'night_cross_day';
   } else {
-    const startM = hhmmToMinutes(shiftStart);
-    const endM = startM + Math.round(durationHours * 60);
-    shiftMode = endM > 1440 ? 'night_cross_day' : 'standard';
+    shiftMode = 'standard';
   }
 
   if (shiftMode === 'shift_24h') {
@@ -658,9 +681,11 @@ export function resolveEmployeeShiftConfig(
   }
 
   const durationMinutes = Math.round(durationHours * 60);
-  const startMinutes = hhmmToMinutes(shiftStart);
   const shiftEnd =
-    parsedEnd && (explicitMode !== 'flexible' || overrideDuration === null) && durationHours !== 24
+    parsedEnd &&
+    explicitMode !== 'flexible' &&
+    !usedOverrideDurationOnly &&
+    durationHours !== 24
       ? parsedEnd
       : minutesToHHMM(startMinutes + durationMinutes);
 

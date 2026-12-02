@@ -10,7 +10,7 @@ import {
   computeShiftDurationHoursClient,
   formatShiftDurationArabicClient,
 } from '../lib/api.js';
-import { formatTimeArabic } from '../lib/exportUtils.js';
+import { formatShiftRangeArabic, formatTimeArabic } from '../lib/exportUtils.js';
 import {
   Button,
   CockpitMetricStrip,
@@ -743,8 +743,10 @@ export default function ScheduleShiftsTab({
                     <span className="text-xs font-medium text-purple"> · عمل يوم إجازة</span>
                   )}
                 </div>
-                <div className="text-xs text-ink-muted truncate num-ltr">
-                  {myRosterEntry.department} · {myRosterEntry.shift_start}–{myRosterEntry.shift_end} ({myRosterEntry.shiftDurationLabel})
+                <div className="text-xs text-ink-muted truncate">
+                  {myRosterEntry.department} ·{' '}
+                  {formatShiftRangeArabic(myRosterEntry.shift_start, myRosterEntry.shift_end)} (
+                  {myRosterEntry.shiftDurationLabel})
                 </div>
               </div>
             </div>
@@ -774,8 +776,8 @@ export default function ScheduleShiftsTab({
                   <div className="text-xs sm:text-sm font-medium text-ink truncate">
                     {emp.name}
                   </div>
-                  <div className="text-xs text-ink-muted truncate num-ltr">
-                    {emp.department} · {emp.shift_start}–{emp.shift_end}
+                  <div className="text-xs text-ink-muted truncate">
+                    {emp.department} · {formatShiftRangeArabic(emp.shift_start, emp.shift_end)}
                   </div>
                 </div>
               </div>
@@ -859,7 +861,7 @@ export default function ScheduleShiftsTab({
 
                 const metaParts = [
                   emp.department,
-                  `${emp.shift_start}–${emp.shift_end}`,
+                  formatShiftRangeArabic(emp.shift_start, emp.shift_end),
                 ];
                 if (isLiveToday && hasFullShiftVisibility) {
                   if (emp.checkInTime) {

@@ -185,20 +185,55 @@ export const ALL_PERMISSION_IDS = [
   'schedule:swap_request',
 ];
 
-export function computeShiftDurationHoursClient(shiftStart, shiftEnd) {
-  if (!shiftStart || !shiftEnd || !/^\d{2}:\d{2}$/.test(shiftStart) || !/^\d{2}:\d{2}$/.test(shiftEnd)) {
-    return 12;
+export function computeShiftDurationHoursClient(
+  shiftStart,
+  shiftEnd,
+  shiftMode = '',
+  explicitDurationHours = null
+) {
+  if (shiftMode === 'shift_24h') {
+    return 24;
   }
-  const [sh, sm] = shiftStart.split(':').map(Number);
-  const [eh, em] = shiftEnd.split(':').map(Number);
-  const startMin = sh * 60 + sm;
-  let endMin = eh * 60 + em;
-  if (endMin <= startMin) {
-    endMin += 24 * 60;
+  const parsedExplicit = Number(explicitDurationHours);
+  if (shiftMode === 'flexible' && Number.isFinite(parsedExplicit) && parsedExplicit > 0) {
+    const clamped = Math.min(24, Math.max(4, parsedExplicit));
+    return Math.round(clamped * 10) / 10;
   }
-  const hours = (endMin - startMin) / 60;
-  if (hours <= 0 || hours >= 24) return 12;
-  return Math.round(hours * 10) / 10;
+  if (
+    shiftStart &&
+    shiftEnd &&
+    /^\d{2}:\d{2}$/.test(shiftStart) &&
+    /^\d{2}:\d{2}$/.test(shiftEnd)
+  ) {
+    const [sh, sm] = shiftStart.split(':').map(Number);
+    const [eh, em] = shiftEnd.split(':').map(Number);
+    const startMin = sh * 60 + sm;
+    let endMin = eh * 60 + em;
+    if (endMin <= startMin) {
+      endMin += 24 * 60;
+    }
+    const hours = (endMin - startMin) / 60;
+    if (hours > 0 && hours <= 24) {
+      return Math.round(hours * 10) / 10;
+    }
+  }
+  if (Number.isFinite(parsedExplicit) && parsedExplicit > 0) {
+    const clamped = Math.min(24, Math.max(4, parsedExplicit));
+    return Math.round(clamped * 10) / 10;
+  }
+  return 12;
+}
+
+export function addHoursToHHMMClient(shiftStart, hours) {
+  const safeStart =
+    typeof shiftStart === 'string' && /^\d{2}:\d{2}$/.test(shiftStart.trim())
+      ? shiftStart.trim()
+      : '08:00';
+  const h = Number(hours);
+  if (!Number.isFinite(h) || h <= 0) return safeStart;
+  const [sh, sm] = safeStart.split(':').map(Number);
+  const total = (((sh * 60 + sm + Math.round(h * 60)) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
 export function formatShiftDurationArabicClient(hours) {

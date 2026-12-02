@@ -1,5 +1,10 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_TIMEZONE, getCairoDateKey, getZonedParts } from '@zayed-mart/shared';
+import {
+  DEFAULT_TIMEZONE,
+  getCairoDateKey,
+  getZonedParts,
+  zonedWallTimeToUtcDate,
+} from '@zayed-mart/shared';
 import ProofUploader from './ProofUploader.jsx';
 import SecurityRequestsQueue from './SecurityRequestsQueue.jsx';
 import VoiceMicButton from './VoiceMicButton.jsx';
@@ -995,14 +1000,16 @@ export default function AttendanceView({
     if (!editingLog || editSubmitting) return;
     setEditSubmitting(true);
     try {
-      const baseDt = new Date(editingLog.timestamp);
-      const [hh, mm] = (editingLog.hhmm || '08:00').split(':').map(Number);
-      if (!Number.isNaN(baseDt.getTime()) && !Number.isNaN(hh) && !Number.isNaN(mm)) {
-        baseDt.setHours(hh, mm);
-      }
+      const logDateKey =
+        editingLog.date_key || getCairoDateKey(new Date(editingLog.timestamp));
+      const cleanHHMM = String(editingLog.hhmm || '08:00').trim();
+      const cairoDate = zonedWallTimeToUtcDate(logDateKey, cleanHHMM, DEFAULT_TIMEZONE);
+      const nextIso = !Number.isNaN(cairoDate.getTime())
+        ? cairoDate.toISOString()
+        : editingLog.timestamp;
       await apiRequest(`/api/attendance/${editingLog.id}`, 'PUT', {
         action_type: editingLog.action_type,
-        timestamp: !Number.isNaN(baseDt.getTime()) ? baseDt.toISOString() : editingLog.timestamp,
+        timestamp: nextIso,
         late_minutes: Number(editingLog.late_minutes) || 0,
         allowed_break_minutes: Number(editingLog.allowed_break_minutes) || 0,
         break_duration_minutes: Number(editingLog.break_duration_minutes) || 0,

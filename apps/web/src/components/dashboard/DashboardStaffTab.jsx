@@ -15,11 +15,13 @@ import {
   SegmentedControl,
 } from '../ui/index.js';
 import {
+  addHoursToHHMMClient,
   apiRequest,
   computeShiftDurationHoursClient,
   formatShiftDurationArabicClient,
   postActionWithOfflineSupport,
 } from '../../lib/api.js';
+import { formatShiftRangeArabic, formatTimeArabic } from '../../lib/exportUtils.js';
 import {
   getRoleColor,
   getRoleShortLabel,
@@ -82,25 +84,284 @@ const SHIFT_MODE_META = SHIFT_MODE_OPTIONS.reduce((acc, item) => {
 const SHIFT_PRESETS = [
   { label: '8س صباحي', start: '08:00', end: '16:00', mode: 'standard', hours: 8 },
   { label: '8س مسائي', start: '16:00', end: '00:00', mode: 'night_cross_day', hours: 8 },
-  { label: '10س', start: '08:00', end: '18:00', mode: 'standard', hours: 10 },
+  { label: '10س صباحي', start: '08:00', end: '18:00', mode: 'standard', hours: 10 },
+  { label: '10س مسائي', start: '18:00', end: '04:00', mode: 'night_cross_day', hours: 10 },
   { label: '12س صباحي', start: '08:00', end: '20:00', mode: 'standard', hours: 12 },
   { label: '12س مسائي', start: '20:00', end: '08:00', mode: 'night_cross_day', hours: 12 },
   { label: '24 ساعة', start: '08:00', end: '08:00', mode: 'shift_24h', hours: 24 },
 ];
 
+const QUICK_DURATION_CHIPS = [8, 10, 12, 24];
+
 function inferShiftModeFromTimes(start, end, currentMode) {
   if (currentMode === 'shift_24h' || currentMode === 'flexible') return currentMode;
-  if (start && end && end <= start) return 'night_cross_day';
+  if (start && end && start === end) return 'shift_24h';
+  if (start && end && end < start) return 'night_cross_day';
   return 'standard';
 }
 
 function resolveShiftHours(mode, start, end, explicitHours) {
-  if (mode === 'shift_24h') return 24;
-  const parsed = Number(explicitHours);
-  if (Number.isFinite(parsed) && parsed >= 4 && parsed <= 24) {
-    return Math.round(parsed * 10) / 10;
-  }
-  return computeShiftDurationHoursClient(start, end);
+  return computeShiftDurationHoursClient(start, end, mode, explicitHours);
+}
+
+/**
+ * Reusable bi-directional Shift & Work Hours selector for Add/Edit Employee sheets.
+ * Auto-syncs start, end, duration, and cross-day mode while showing live Arabic AM/PM labels.
+ */
+function ShiftConfigSection({
+  shiftStart,
+  shiftEnd,
+  shiftMode,
+  shiftDurationHours,
+  onUpdate,
+}) {
+  const safeStart = shiftStart || '08:00';
+  const safeEnd = shiftEnd || '20:00';
+  const effectiveMode =
+    shiftMode === 'flexible' || shiftMode === 'shift_24h'
+      ? shiftMode
+      : inferShiftModeFromTimes(safeStart, safeEnd, shiftMode);
+  const resolvedHours = resolveShiftHours(effectiveMode, safeStart, safeEnd, shiftDurationHours);
+  const crossesNextDay = effectiveMode !== 'shift_24h' && safeEnd < safeStart;
+  const modeMeta = SHIFT_MODE_META[effectiveMode] || SHIFT_MODE_META.standard;
+
+  const applyDurationHours = (rawVal, keepRawInput = false) => {
+    const parsed = Number(rawVal);
+    if (Number.isFinite(parsed) && parsed >= 4 && parsed <= 24) {
+      const clamped = Math.round(parsed * 10) / 10;
+      const nextEnd =
+        clamped === 24 ? safeStart : addHoursToHHMMClient(safeStart, clamped);
+      const nextMode =
+        clamped === 24
+          ? 'shift_24h'
+          : effectiveMode === 'flexible'
+          ? 'flexible'
+          : nextEnd < safeStart
+          ? 'night_cross_day'
+          : 'standard';
+      onUpdate({
+        shift_duration_hours: keepRawInput ? rawVal : clamped,
+        shift_end: nextEnd,
+        shift_mode: nextMode,
+      });
+    } else if (keepRawInput) {
+      onUpdate({ shift_duration_hours: rawVal });
+    }
+  };
+
+  return (
+    <div className="space-y-2.5 pt-2 border-t border-line">
+      <div className="flex items-center justify-between text-xs text-ink-muted">
+        <span className="font-medium">الشفت ونظام الدوام</span>
+        <span className="num-ltr font-semibold text-ink">
+          {formatShiftDurationArabicClient(resolvedHours)}
+        </span>
+      </div>
+
+      {/* Live Arabic AM/PM summary banner */}
+      <div className="px-3 py-2 rounded-[var(--g-radius-sm)] bg-[#F6FAF7] border border-[#E5ECE7] flex items-center justify-between gap-2 flex-wrap text-xs">
+        <span className="font-bold text-[#146C2E]">
+          {formatShiftRangeArabic(safeStart, safeEnd)}
+        </span>
+        <Badge tone={modeMeta.tone}>
+          {modeMeta.shortLabel} · {resolvedHours}س
+        </Badge>
+      </div>
+
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {SHIFT_PRESETS.map((preset) => {
+          const active =
+            safeStart === preset.start &&
+            safeEnd === preset.end &&
+            effectiveMode === preset.mode;
+          return (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() =>
+                onUpdate({
+                  shift_start: preset.start,
+                  shift_end: preset.end,
+                  shift_mode: preset.mode,
+                  shift_duration_hours: preset.hours,
+                })
+              }
+              className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 rounded-[var(--g-radius-btn)] border text-xs font-medium inline-flex items-center gap-1 transition-[background-color,color,border-color] duration-150 cursor-pointer ${
+                active
+                  ? 'bg-primary-solid text-on-primary border-transparent'
+                  : 'bg-transparent border-line text-ink hover:border-line-strong'
+              }`}
+            >
+              <span>{preset.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label className="block text-xs font-medium text-ink-muted mb-1">
+            نوع الشفت
+          </label>
+          <select
+            value={effectiveMode}
+            onChange={(e) => {
+              const nextMode = e.target.value;
+              if (nextMode === 'shift_24h') {
+                onUpdate({
+                  shift_mode: 'shift_24h',
+                  shift_duration_hours: 24,
+                  shift_end: safeStart,
+                });
+              } else {
+                const hrs =
+                  resolvedHours >= 4 && resolvedHours < 24 ? resolvedHours : 12;
+                const nextEnd =
+                  nextMode === 'flexible'
+                    ? addHoursToHHMMClient(safeStart, hrs)
+                    : safeEnd === safeStart
+                    ? addHoursToHHMMClient(safeStart, hrs)
+                    : safeEnd;
+                const nextHours = computeShiftDurationHoursClient(
+                  safeStart,
+                  nextEnd,
+                  nextMode,
+                  hrs
+                );
+                onUpdate({
+                  shift_mode: nextMode,
+                  shift_end: nextEnd,
+                  shift_duration_hours: nextHours,
+                });
+              }
+            }}
+            className="g-input"
+          >
+            {SHIFT_MODE_OPTIONS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <label className="text-xs font-medium text-ink-muted">
+              مدة الشفت (ساعات)
+            </label>
+            <div className="flex items-center gap-1">
+              {QUICK_DURATION_CHIPS.map((h) => {
+                const isChipActive = Number(resolvedHours) === h;
+                return (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => applyDurationHours(h, false)}
+                    className={`min-h-[26px] px-2 rounded-full text-[11px] font-bold border num-ltr cursor-pointer ${
+                      isChipActive
+                        ? 'bg-[#22A05B] text-white border-[#22A05B]'
+                        : 'bg-surface-2 text-ink-muted border-line hover:text-ink'
+                    }`}
+                  >
+                    {h}س
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <input
+            type="number"
+            min={4}
+            max={24}
+            step="0.5"
+            disabled={effectiveMode === 'shift_24h'}
+            value={
+              effectiveMode === 'shift_24h'
+                ? 24
+                : shiftDurationHours !== undefined && shiftDurationHours !== ''
+                ? shiftDurationHours
+                : resolvedHours
+            }
+            onChange={(e) => applyDurationHours(e.target.value, true)}
+            className="g-input num-ltr"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <div>
+          <label className="block text-xs font-medium text-ink-muted mb-1">
+            موعد الحضور (البداية)
+          </label>
+          <input
+            type="time"
+            value={safeStart}
+            onChange={(e) => {
+              const nextStart = e.target.value;
+              if (!nextStart) return;
+              const currentHrs =
+                resolvedHours >= 4 && resolvedHours <= 24 ? resolvedHours : 12;
+              const nextEnd =
+                effectiveMode === 'shift_24h'
+                  ? nextStart
+                  : addHoursToHHMMClient(nextStart, currentHrs);
+              const nextMode =
+                effectiveMode === 'shift_24h' || effectiveMode === 'flexible'
+                  ? effectiveMode
+                  : inferShiftModeFromTimes(nextStart, nextEnd, effectiveMode);
+              onUpdate({
+                shift_start: nextStart,
+                shift_end: nextEnd,
+                shift_mode: nextMode,
+                shift_duration_hours: effectiveMode === 'shift_24h' ? 24 : currentHrs,
+              });
+            }}
+            className="g-input num-ltr"
+          />
+          <div className="text-[11px] font-medium text-ink-muted mt-1">
+            {formatTimeArabic(safeStart)}
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-ink-muted mb-1">
+            موعد الانصراف (النهاية)
+          </label>
+          <input
+            type="time"
+            value={safeEnd}
+            onChange={(e) => {
+              const nextEnd = e.target.value;
+              if (!nextEnd) return;
+              const nextHours =
+                effectiveMode === 'shift_24h'
+                  ? 24
+                  : computeShiftDurationHoursClient(safeStart, nextEnd);
+              const nextMode =
+                effectiveMode === 'flexible'
+                  ? 'flexible'
+                  : nextEnd === safeStart
+                  ? 'shift_24h'
+                  : nextEnd < safeStart
+                  ? 'night_cross_day'
+                  : 'standard';
+              onUpdate({
+                shift_end: nextEnd,
+                shift_mode: nextMode,
+                shift_duration_hours: nextHours,
+              });
+            }}
+            className="g-input num-ltr"
+          />
+          <div className="text-[11px] font-medium text-ink-muted mt-1 flex items-center gap-1 flex-wrap">
+            <span>{formatTimeArabic(safeEnd)}</span>
+            {crossesNextDay && (
+              <span className="text-[#146C2E] font-bold">· اليوم التالي</span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 const SWATCH_COLORS = Array.from(
@@ -476,7 +737,7 @@ export default function DashboardStaffTab({
                 emp.role_title && emp.role_title !== emp.department ? emp.role_title : '',
                 shiftMode === 'shift_24h'
                   ? '24 ساعة'
-                  : `${emp.shift_start || '08:00'}–${emp.shift_end || '20:00'}`,
+                  : formatShiftRangeArabic(emp.shift_start || '08:00', emp.shift_end || '20:00'),
                 role === 'owner' && (emp.login_password || emp.emp_code)
                   ? `#${emp.login_password || emp.emp_code}`
                   : '',
@@ -556,23 +817,22 @@ export default function DashboardStaffTab({
 
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        const initMode =
+                          emp.shift_mode ||
+                          inferShiftModeFromTimes(emp.shift_start, emp.shift_end);
                         setEditingEmployee({
                           ...emp,
-                          shift_mode:
-                            emp.shift_mode ||
-                            inferShiftModeFromTimes(emp.shift_start, emp.shift_end),
-                          shift_duration_hours:
-                            emp.shift_duration_hours ||
-                            resolveShiftHours(
-                              emp.shift_mode ||
-                                inferShiftModeFromTimes(emp.shift_start, emp.shift_end),
-                              emp.shift_start || '08:00',
-                              emp.shift_end || '20:00'
-                            ),
+                          shift_mode: initMode,
+                          shift_duration_hours: resolveShiftHours(
+                            initMode,
+                            emp.shift_start || '08:00',
+                            emp.shift_end || '20:00',
+                            emp.shift_duration_hours
+                          ),
                           base_salary: emp.base_salary ?? '',
-                        })
-                      }
+                        });
+                      }}
                       aria-label={`تعديل ${emp.name}`}
                       title="تعديل"
                       className="w-11 h-11 sm:w-9 sm:h-9 rounded-[var(--g-radius-btn)] bg-transparent hover:bg-surface-2 text-ink-muted hover:text-ink inline-flex items-center justify-center cursor-pointer transition-[background-color,color] duration-150 shrink-0"
@@ -742,149 +1002,20 @@ export default function DashboardStaffTab({
                 </div>
               </div>
 
-              <div className="space-y-2.5 pt-2 border-t border-line">
-                <div className="flex items-center justify-between text-xs text-ink-muted">
-                  <span className="font-medium">الشفت ونظام الدوام</span>
-                  <span className="num-ltr font-semibold text-ink">
-                    {formatShiftDurationArabicClient(
-                      resolveShiftHours(
-                        empShiftMode,
-                        empShiftStart,
-                        empShiftEnd,
-                        empShiftDurationHours
-                      )
-                    )}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {SHIFT_PRESETS.map((preset) => {
-                    const active =
-                      empShiftStart === preset.start &&
-                      empShiftEnd === preset.end &&
-                      empShiftMode === preset.mode;
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => {
-                          setEmpShiftStart(preset.start);
-                          setEmpShiftEnd(preset.end);
-                          setEmpShiftMode(preset.mode);
-                          setEmpShiftDurationHours(String(preset.hours));
-                        }}
-                        className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 rounded-[var(--g-radius-btn)] border text-xs font-medium inline-flex items-center gap-1 transition-[background-color,color,border-color] duration-150 cursor-pointer ${
-                          active
-                            ? 'bg-primary-solid text-on-primary border-transparent'
-                            : 'bg-transparent border-line text-ink hover:border-line-strong'
-                        }`}
-                      >
-                        <span>{preset.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-ink-muted mb-1">
-                      نوع الشفت
-                    </label>
-                    <select
-                      value={empShiftMode}
-                      onChange={(e) => {
-                        const nextMode = e.target.value;
-                        setEmpShiftMode(nextMode);
-                        if (nextMode === 'shift_24h') {
-                          setEmpShiftDurationHours('24');
-                          setEmpShiftEnd(empShiftStart || '08:00');
-                        } else {
-                          setEmpShiftDurationHours(
-                            String(computeShiftDurationHoursClient(empShiftStart, empShiftEnd))
-                          );
-                        }
-                      }}
-                      className="g-input"
-                    >
-                      {SHIFT_MODE_OPTIONS.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-ink-muted mb-1">
-                      مدة الشفت (ساعات)
-                    </label>
-                    <input
-                      type="number"
-                      min={4}
-                      max={24}
-                      step="0.5"
-                      disabled={empShiftMode === 'shift_24h'}
-                      value={empShiftMode === 'shift_24h' ? 24 : empShiftDurationHours}
-                      onChange={(e) => setEmpShiftDurationHours(e.target.value)}
-                      className="g-input num-ltr"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-ink-muted mb-1">
-                      البداية
-                    </label>
-                    <input
-                      type="time"
-                      value={empShiftStart}
-                      onChange={(e) => {
-                        const nextStart = e.target.value;
-                        setEmpShiftStart(nextStart);
-                        if (empShiftMode === 'shift_24h') {
-                          setEmpShiftEnd(nextStart);
-                        } else {
-                          const inferred = inferShiftModeFromTimes(
-                            nextStart,
-                            empShiftEnd,
-                            empShiftMode
-                          );
-                          setEmpShiftMode(inferred);
-                          setEmpShiftDurationHours(
-                            String(computeShiftDurationHoursClient(nextStart, empShiftEnd))
-                          );
-                        }
-                      }}
-                      className="g-input num-ltr"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-ink-muted mb-1">
-                      النهاية
-                    </label>
-                    <input
-                      type="time"
-                      value={empShiftEnd}
-                      onChange={(e) => {
-                        const nextEnd = e.target.value;
-                        setEmpShiftEnd(nextEnd);
-                        if (empShiftMode !== 'shift_24h') {
-                          const inferred = inferShiftModeFromTimes(
-                            empShiftStart,
-                            nextEnd,
-                            empShiftMode
-                          );
-                          setEmpShiftMode(inferred);
-                          setEmpShiftDurationHours(
-                            String(computeShiftDurationHoursClient(empShiftStart, nextEnd))
-                          );
-                        }
-                      }}
-                      className="g-input num-ltr"
-                    />
-                  </div>
-                </div>
-              </div>
+              <ShiftConfigSection
+                shiftStart={empShiftStart}
+                shiftEnd={empShiftEnd}
+                shiftMode={empShiftMode}
+                shiftDurationHours={empShiftDurationHours}
+                onUpdate={(patch) => {
+                  if (patch.shift_start !== undefined) setEmpShiftStart(patch.shift_start);
+                  if (patch.shift_end !== undefined) setEmpShiftEnd(patch.shift_end);
+                  if (patch.shift_mode !== undefined) setEmpShiftMode(patch.shift_mode);
+                  if (patch.shift_duration_hours !== undefined) {
+                    setEmpShiftDurationHours(String(patch.shift_duration_hours));
+                  }
+                }}
+              />
 
               <AvatarColorPicker
                 label="لون البطاقة والمظهر"
@@ -1123,190 +1254,15 @@ export default function DashboardStaffTab({
               }
             />
 
-            <div className="space-y-2.5 pt-2 border-t border-line">
-              <div className="flex items-center justify-between text-xs text-ink-muted">
-                <span className="font-medium">الشفت ونظام الدوام</span>
-                <span className="num-ltr font-semibold text-ink">
-                  {formatShiftDurationArabicClient(
-                    resolveShiftHours(
-                      editingEmployee.shift_mode || 'standard',
-                      editingEmployee.shift_start || '08:00',
-                      editingEmployee.shift_end || '20:00',
-                      editingEmployee.shift_duration_hours
-                    )
-                  )}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {SHIFT_PRESETS.map((preset) => {
-                  const active =
-                    editingEmployee.shift_start === preset.start &&
-                    editingEmployee.shift_end === preset.end &&
-                    (editingEmployee.shift_mode || 'standard') === preset.mode;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() =>
-                        setEditingEmployee((p) => ({
-                          ...p,
-                          shift_start: preset.start,
-                          shift_end: preset.end,
-                          shift_mode: preset.mode,
-                          shift_duration_hours: preset.hours,
-                        }))
-                      }
-                      className={`min-h-[40px] sm:min-h-[34px] px-2.5 py-1 rounded-[var(--g-radius-btn)] border text-xs font-medium transition-[background-color,color,border-color] duration-150 cursor-pointer ${
-                        active
-                          ? 'bg-primary-solid text-on-primary border-transparent'
-                          : 'bg-transparent border-line text-ink hover:border-line-strong'
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted mb-1">
-                    نوع الشفت
-                  </label>
-                  <select
-                    value={editingEmployee.shift_mode || 'standard'}
-                    onChange={(e) => {
-                      const nextMode = e.target.value;
-                      setEditingEmployee((p) => ({
-                        ...p,
-                        shift_mode: nextMode,
-                        shift_duration_hours:
-                          nextMode === 'shift_24h'
-                            ? 24
-                            : computeShiftDurationHoursClient(
-                                p.shift_start || '08:00',
-                                p.shift_end || '20:00'
-                              ),
-                        shift_end:
-                          nextMode === 'shift_24h'
-                            ? p.shift_start || '08:00'
-                            : p.shift_end || '20:00',
-                      }));
-                    }}
-                    className="g-input"
-                  >
-                    {SHIFT_MODE_OPTIONS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted mb-1">
-                    مدة الشفت (ساعات)
-                  </label>
-                  <input
-                    type="number"
-                    min={4}
-                    max={24}
-                    step="0.5"
-                    disabled={editingEmployee.shift_mode === 'shift_24h'}
-                    value={
-                      editingEmployee.shift_mode === 'shift_24h'
-                        ? 24
-                        : editingEmployee.shift_duration_hours ??
-                          computeShiftDurationHoursClient(
-                            editingEmployee.shift_start || '08:00',
-                            editingEmployee.shift_end || '20:00'
-                          )
-                    }
-                    onChange={(e) =>
-                      setEditingEmployee((p) => ({
-                        ...p,
-                        shift_duration_hours: e.target.value,
-                      }))
-                    }
-                    className="g-input num-ltr"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted mb-1">
-                    البداية
-                  </label>
-                  <input
-                    type="time"
-                    value={editingEmployee.shift_start || '08:00'}
-                    onChange={(e) => {
-                      const nextStart = e.target.value;
-                      setEditingEmployee((p) => {
-                        const nextMode =
-                          p.shift_mode === 'shift_24h'
-                            ? 'shift_24h'
-                            : inferShiftModeFromTimes(
-                                nextStart,
-                                p.shift_end || '20:00',
-                                p.shift_mode
-                              );
-                        return {
-                          ...p,
-                          shift_start: nextStart,
-                          shift_end: nextMode === 'shift_24h' ? nextStart : p.shift_end,
-                          shift_mode: nextMode,
-                          shift_duration_hours:
-                            nextMode === 'shift_24h'
-                              ? 24
-                              : computeShiftDurationHoursClient(
-                                  nextStart,
-                                  p.shift_end || '20:00'
-                                ),
-                        };
-                      });
-                    }}
-                    className="g-input num-ltr"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted mb-1">
-                    النهاية
-                  </label>
-                  <input
-                    type="time"
-                    value={editingEmployee.shift_end || '20:00'}
-                    onChange={(e) => {
-                      const nextEnd = e.target.value;
-                      setEditingEmployee((p) => {
-                        const nextMode =
-                          p.shift_mode === 'shift_24h'
-                            ? 'shift_24h'
-                            : inferShiftModeFromTimes(
-                                p.shift_start || '08:00',
-                                nextEnd,
-                                p.shift_mode
-                              );
-                        return {
-                          ...p,
-                          shift_end: nextEnd,
-                          shift_mode: nextMode,
-                          shift_duration_hours:
-                            nextMode === 'shift_24h'
-                              ? 24
-                              : computeShiftDurationHoursClient(
-                                  p.shift_start || '08:00',
-                                  nextEnd
-                                ),
-                        };
-                      });
-                    }}
-                    className="g-input num-ltr"
-                  />
-                </div>
-              </div>
-            </div>
+            <ShiftConfigSection
+              shiftStart={editingEmployee.shift_start}
+              shiftEnd={editingEmployee.shift_end}
+              shiftMode={editingEmployee.shift_mode}
+              shiftDurationHours={editingEmployee.shift_duration_hours}
+              onUpdate={(patch) =>
+                setEditingEmployee((p) => (p ? { ...p, ...patch } : p))
+              }
+            />
           </form>
         )}
       </BottomSheet>

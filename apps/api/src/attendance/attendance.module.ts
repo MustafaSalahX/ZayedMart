@@ -14,6 +14,7 @@ import {
   Res,
 } from '@nestjs/common';
 import {
+  computeShiftMetrics,
   DEFAULT_TIMEZONE,
   getCairoDateKey,
   getLocalDateKey,
@@ -1060,6 +1061,107 @@ export class AttendanceController {
             existing.id,
           ]
         );
+      }
+
+      // Keep attendance_shifts in sync when a check_in or check_out timestamp/metrics are edited
+      if (nextAction === 'check_in' || nextAction === 'check_out') {
+        try {
+          const shiftRow = existing.shift_id
+            ? await this.db.queryOne<any>('SELECT * FROM attendance_shifts WHERE id = ? LIMIT 1', [
+                existing.shift_id,
+              ])
+            : await this.db.queryOne<any>(
+                `SELECT * FROM attendance_shifts
+                 WHERE check_in_log_id = ? OR check_out_log_id = ?
+                 ORDER BY created_at DESC LIMIT 1`,
+                [existing.id, existing.id]
+              );
+          if (shiftRow) {
+            const branchId = String(shiftRow.branch_id || existing.branch_id || 'main').trim() || 'main';
+            const policy =
+              typeof (this.db as any).getAttendancePolicy === 'function'
+                ? await (this.db as any).getAttendancePolicy(branchId).catch(() => null)
+                : null;
+            const shMode = String(shiftRow.shift_mode || '').trim();
+            const isExtraShift = shMode === 'extra_shift';
+            const isReopenNew = shMode === 'reopen_new_shift';
+            const nextCheckInAt =
+              nextAction === 'check_in' ? nextIso : shiftRow.check_in_at || nextIso;
+            const nextCheckOutAt =
+              nextAction === 'check_out' ? nextIso : shiftRow.check_out_at || '';
+            const hasClosedOut = Boolean(
+              nextCheckOutAt && !Number.isNaN(new Date(nextCheckOutAt).getTime())
+            );
+            const isAutoClosed = Boolean(Number(shiftRow.auto_closed || 0)) && hasClosedOut;
+            const schedStart = shiftRow.scheduled_start || nextCheckInAt;
+            const schedEnd =
+              shiftRow.scheduled_end ||
+              new Date(
+                new Date(schedStart).getTime() +
+                  (Number(shiftRow.scheduled_duration_minutes || 720) || 720) * 60000
+              ).toISOString();
+
+            const syncedMetrics = computeShiftMetrics({
+              scheduledStartUtc: schedStart,
+              scheduledEndUtc: schedEnd,
+              actualCheckInUtc: nextCheckInAt,
+              actualCheckOutUtc: hasClosedOut ? nextCheckOutAt : null,
+              totalBreakMinutes: Number(shiftRow.total_break_minutes || 0),
+              autoClosed: isAutoClosed,
+              policy,
+            });
+
+            const syncedLate =
+              isExtraShift || isReopenNew
+                ? 0
+                : nextAction === 'check_in' && body?.late_minutes !== undefined
+                ? nextLate
+                : syncedMetrics.lateMinutes;
+            const syncedEarlyArr =
+              isExtraShift || isReopenNew ? 0 : syncedMetrics.earlyArrivalMinutes;
+            const syncedEarlyLeave = isExtraShift ? 0 : syncedMetrics.earlyLeaveMinutes;
+            const syncedOt = isExtraShift
+              ? isAutoClosed
+                ? 0
+                : syncedMetrics.netWorkedMinutes
+              : syncedMetrics.overtimeMinutes;
+            const syncedPunctuality = isAutoClosed
+              ? 'auto_closed'
+              : syncedLate > 0
+              ? 'late'
+              : syncedEarlyArr > 0
+              ? 'early'
+              : 'on_time';
+
+            await this.db.execute(
+              `UPDATE attendance_shifts
+               SET check_in_at = ?,
+                   check_out_at = ?,
+                   punctuality_status = ?,
+                   late_minutes = ?,
+                   early_arrival_minutes = ?,
+                   early_leave_minutes = ?,
+                   overtime_minutes = ?,
+                   net_worked_minutes = ?,
+                   updated_at = ?
+               WHERE id = ?`,
+              [
+                nextCheckInAt,
+                hasClosedOut ? nextCheckOutAt : '',
+                syncedPunctuality,
+                syncedLate,
+                syncedEarlyArr,
+                syncedEarlyLeave,
+                syncedOt,
+                syncedMetrics.netWorkedMinutes,
+                nowIso,
+                shiftRow.id,
+              ]
+            );
+          }
+        } catch {
+          // non-fatal if attendance_shifts not yet provisioned
+        }
       }
 
       await this.db.recordAuditLog({

@@ -38,6 +38,7 @@ const {
   computeLateMinutes,
   formatShiftSummaryArabic,
   evaluateNextCheckInAvailability,
+  addHoursToHHMM,
 } = await import('../dist/esm/index.js');
 
 test('DEFAULT_TIMEZONE and getZonedParts resolve Cairo calendar/time accurately across winter & summer', () => {
@@ -693,4 +694,70 @@ test('computeMonthlyEmployeeSummary distinguishes reopen_new_shift (independent 
   assert.equal(nightPlusExtra.daysAbsent, 0);
   assert.equal(nightPlusExtra.countedShiftDays, 1);
   assert.ok(nightPlusExtra.totalOvertimeMinutes >= 180);
+});
+
+test('cross-day 10h shift (18:00->04:00), stale duration override, and addHoursToHHMM calculate accurately', () => {
+  assert.equal(addHoursToHHMM('18:00', 10), '04:00');
+  assert.equal(addHoursToHHMM('08:00', 10), '18:00');
+  assert.equal(addHoursToHHMM('08:00', 24), '08:00');
+
+  // Even with stale shift_mode='standard' & shift_duration_hours=12 in DB, 18:00->04:00 resolves cleanly to 10h cross-day
+  const cross10 = resolveEmployeeShiftConfig({
+    shift_start: '18:00',
+    shift_end: '04:00',
+    shift_mode: 'standard',
+    shift_duration_hours: 12,
+  });
+  assert.equal(cross10.shiftMode, 'night_cross_day');
+  assert.equal(cross10.durationHours, 10);
+  assert.equal(cross10.durationMinutes, 600);
+  assert.equal(cross10.crossesMidnight, true);
+  assert.equal(computeShiftDurationHours('18:00', '04:00', 'standard', 12), 10);
+
+  // Scheduled window for 18:05 check-in on 2026-12-01 => ends 04:00 Cairo on 2026-12-02
+  const win = resolveScheduledShiftWindow(
+    { shift_start: '18:00', shift_end: '04:00', shift_mode: 'standard', shift_duration_hours: 12 },
+    zonedWallTimeToUtcDate('2026-12-01', '18:05')
+  );
+  assert.equal(win.shiftDateKey, '2026-12-01');
+  assert.equal(win.scheduledDurationMinutes, 600);
+  assert.equal(getZonedParts(win.scheduledEndUtc).dateKey, '2026-12-02');
+  assert.equal(getZonedParts(win.scheduledEndUtc).hhmm, '04:00');
+
+  const exactMetrics = computeShiftMetrics({
+    scheduledStartUtc: win.scheduledStartUtc,
+    scheduledEndUtc: win.scheduledEndUtc,
+    actualCheckInUtc: zonedWallTimeToUtcDate('2026-12-01', '18:00'),
+    actualCheckOutUtc: zonedWallTimeToUtcDate('2026-12-02', '04:00'),
+  });
+  assert.equal(exactMetrics.lateMinutes, 0);
+  assert.equal(exactMetrics.earlyLeaveMinutes, 0);
+  assert.equal(exactMetrics.overtimeMinutes, 0);
+  assert.equal(exactMetrics.netWorkedMinutes, 600);
+
+  const otMetrics = computeShiftMetrics({
+    scheduledStartUtc: win.scheduledStartUtc,
+    scheduledEndUtc: win.scheduledEndUtc,
+    actualCheckInUtc: zonedWallTimeToUtcDate('2026-12-01', '18:00'),
+    actualCheckOutUtc: zonedWallTimeToUtcDate('2026-12-02', '05:00'),
+  });
+  assert.equal(otMetrics.overtimeMinutes, 60);
+  assert.equal(otMetrics.netWorkedMinutes, 660);
+
+  // Day 10h shift 08:00->18:00 with stale shift_duration_hours=12 => 10h standard
+  const day10 = resolveEmployeeShiftConfig({
+    shift_start: '08:00',
+    shift_end: '18:00',
+    shift_mode: 'night_cross_day',
+    shift_duration_hours: 12,
+  });
+  assert.equal(day10.shiftMode, 'standard');
+  assert.equal(day10.durationHours, 10);
+  assert.equal(day10.crossesMidnight, false);
+
+  // Evening 8h ending at midnight 16:00->00:00
+  const eve8 = resolveEmployeeShiftConfig({ shift_start: '16:00', shift_end: '00:00' });
+  assert.equal(eve8.shiftMode, 'night_cross_day');
+  assert.equal(eve8.durationHours, 8);
+  assert.equal(eve8.crossesMidnight, true);
 });

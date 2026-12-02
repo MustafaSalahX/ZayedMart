@@ -21,6 +21,7 @@ import {
   isScheduleWeekday,
   isShiftOverdueForAutoCheckout,
   normalizeDigits,
+  resolveEmployeeShiftConfig,
   resolveScheduledShiftWindow,
   ROLES_METADATA,
   ScheduleTeamGroup,
@@ -4486,8 +4487,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const lateMinutes = firstCheckIn ? Number(firstCheckIn.late_minutes || 0) : 0;
       if (lateMinutes > 0) lateCount += 1;
 
+      const resolvedEmpShift = resolveEmployeeShiftConfig(emp);
       const isCrossDayShift = Boolean(
-        (firstCheckIn && firstCheckIn.date_key !== targetDate) ||
+        resolvedEmpShift.crossesMidnight ||
+          (firstCheckIn && firstCheckIn.date_key !== targetDate) ||
           empLogs.some((l) => l.date_key !== (l.shift_date_key || l.date_key))
       );
 
@@ -4517,12 +4520,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           )
         : 0;
 
-      const shiftDurationHours = computeShiftDurationHours(
-        emp.shift_start,
-        emp.shift_end,
-        emp.shift_mode,
-        emp.shift_duration_hours
-      );
+      const shiftDurationHours = resolvedEmpShift.durationHours;
       const shiftDurationLabel = formatShiftDurationArabic(shiftDurationHours);
       const scheduledShiftMinutes = Math.round(shiftDurationHours * 60);
       const netWorkedMinutes = Math.max(0, shiftDurationMinutes - totalBreakMinutes);
@@ -4580,8 +4578,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
           avatar_color: emp.avatar_color,
           avatar_url: effectiveEmpAvatarUrl,
           avatar_preset: effectiveEmpAvatarPreset,
-          shift_start: emp.shift_start || '08:00',
-          shift_end: emp.shift_end || '20:00',
+          shift_start: resolvedEmpShift.shiftStart,
+          shift_end: resolvedEmpShift.shiftEnd,
+          shift_mode: resolvedEmpShift.shiftMode,
+          shift_duration_hours: resolvedEmpShift.durationHours,
           shiftDurationHours,
           shiftDurationLabel,
           currentStatus,
@@ -4605,6 +4605,10 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
       return {
         ...emp,
+        shift_start: resolvedEmpShift.shiftStart,
+        shift_end: resolvedEmpShift.shiftEnd,
+        shift_mode: resolvedEmpShift.shiftMode,
+        shift_duration_hours: resolvedEmpShift.durationHours,
         avatar_url: effectiveEmpAvatarUrl,
         avatar_preset: effectiveEmpAvatarPreset,
         system_role: resolvedSystemRole,
